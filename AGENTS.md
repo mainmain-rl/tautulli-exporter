@@ -1,0 +1,316 @@
+# Tautulli Exporter — Agent Instructions
+
+This document guides AI agents working on the tautulli-exporter codebase.
+
+## Features
+
+- **Lightweight**: Written in Go for minimal resource usage
+- **Fast**: Efficient HTTP client and Prometheus metrics handling
+- **Container-friendly**: Easy to deploy in Docker/Kubernetes
+- **Health checks**: Built-in `/health` endpoint for monitoring
+- **Environment-based configuration**: All settings via environment variables
+- **Grafana Dashboard**: A functional [Grafana Dashboard](grafana-dashboard.json)
+
+## Project Overview
+
+A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/) (Plex monitoring).
+
+![Logo](images/tautulli_exporter_logo.png)
+
+**What it does:**
+1. Calls Tautulli's `/api/v2?cmd=get_activity` API periodically
+2. Scrapes streaming session data (count, bandwidth by type)
+3. Exposes everything as Prometheus metrics on `/metrics`
+
+**Expected load:** Single instance, one Tautulli server. Not multi-tenant or high-concurrency.
+
+## Architecture
+
+```
+┌─────────────────┐     ┌──────────────────────┐     ┌─────────────┐
+│   Tautulli API  │────▶│    metrics.Refresh    │─────▶│ Prometheus  │
+│   (HTTP GET)    │     │                      │     │   Registry   │
+└─────────────────┘     └──────────────────────┘     └─────────────┘
+                              │
+                              ▼
+                    ┌──────────────────┐
+                    │  HTTP Handler    │
+                    │  /metrics        │
+                    └──────────────────┘
+```
+
+### Components
+
+| Package | Responsibility |
+|---------|---------------|
+| `internal/client` | HTTP client to Tautulli API, parses activity JSON |
+| `internal/metrics` | Prometheus metric definitions + refresh logic |
+| `cmd/tautulli-exporter` | HTTP server, graceful shutdown |
+
+## API Contract (Tautulli)
+
+**Endpoint:** `{TAUTULLI_URL}/{TAUTULLI_BASE_PATH}/api/v2?apikey={TAUTULLI_APIKEY}&cmd=get_activity`
+
+**Response shape:**
+```json
+{
+  "response": {
+    "result": "success",
+    "data": {
+      "stream_count": 2,
+      "sessions": [
+        {
+          "session_key": 123,
+          "user": "alice",
+          "state": "playing",
+          "bandwidth": 250.5,
+          ...
+        }
+      ]
+    }
+  }
+}
+```
+
+**Error handling:** If `result != "success"`, return error with the API message.
+
+## Metrics
+
+| Name | Type | Description |
+|------|------|-------------|
+| `tautulli_up` | gauge | 1 if last scrape succeeded, 0 otherwise |
+| `tautulli_stream_count` | gauge | Total active streams |
+| `tautulli_stream_count_transcode` | gauge | Streams currently being transcoded |
+| `tautulli_stream_count_direct_play` | gauge | Streams in direct play |
+| `tautulli_stream_count_direct_stream` | gauge | Streams in direct stream (remux) |
+| `tautulli_bandwidth_total_kbps` | gauge | Total bandwidth across all streams, in Kbps |
+| `tautulli_bandwidth_lan_kbps` | gauge | Bandwidth used by LAN streams, in Kbps |
+| `tautulli_bandwidth_wan_kbps` | gauge | Bandwidth used by WAN streams, in Kbps |
+| `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
+| `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
+| `tautulli_session_bandwidth_kbps` | gauge_vec | Per-session bandwidth (10 label strings) |
+
+## Configuration
+
+All configuration is via environment variables. See [`.env.example`](.env.example) for the full list:
+
+| Variable | Default | Required? | Description |
+|----------|---------|-----------|
+| `TAUTULLI_URL` | `http://127.0.0.1:8181` | No | Base URL of your Tautulli instance |
+| `TAUTULLI_APIKEY` | — | **Yes** | Tautulli API key (Settings → Web Interface) |
+| `TAUTULLI_BASE_PATH` | `""` | No | Base path if Tautulli is behind a custom HTTP_ROOT |
+| `TAUTULLI_TIMEOUT` | `5s` | No | Timeout in seconds for API calls |
+| `TAUTULLI_VERIFY_SSL` | `true` | No | false for self-signed HTTPS |
+| `LISTEN_HOST` | `0.0.0.0` | No | Host the exporter binds to |
+| `LISTEN_PORT` | 9105 | No | Port the exporter listens on |
+| `LOG_LEVEL` | `info` | No | debug, info, warn, error |
+
+## Key Functions & Callers
+
+### `client.NewTautulliClient(config)`
+- Creates HTTP client with custom transport (no keep-alives)
+- **Caller:** `main()` constructs config, then client
+
+### `client.GetActivity(ctx)`
+- Makes authenticated GET request to Tautulli API
+- Returns `*TautulliActivity` or error
+- **Caller:** `metrics.RefreshMetrics()`
+
+### `metrics.RefreshMetrics(client)`
+- Calls `client.GetActivity()`
+- Updates all Prometheus gauges
+- Resets session bandwidth gauge vector before updating
+- **Caller:** `metrics.MetricsHandler()` → HTTP `/metrics` handler
+
+### `main()`
+- Loads config from env vars
+- Validates `TAUTULLI_APIKEY` (required)
+- Sets up Gin router with `/`, `/health`, `/metrics`
+- Starts HTTP server in goroutine
+- Waits for SIGINT/SIGTERM, then graceful shutdown (5s timeout)
+
+## Testing Patterns
+
+### Client tests (`internal/client/*_test.go`)
+- `TestNewTautulliClient`: validates config passthrough
+- `TestGetActivitySuccess`: mock server returns 200 + JSON
+- `TestGetActivityError`: mock server returns `"result": "error"`
+- `TestGetActivityTimeout`: context deadline exceeded
+
+### Metrics tests (`internal/metrics/*_test.go`)
+- `TestAsFloat64`: type conversion (nil, int, float64, string)
+- `TestAsInt`: type conversion
+- `TestNormalizeTranscodeDecision`: maps Tautulli strings to stable labels
+- `TestSessionTitle`: builds "Series - Episode" or full title
+- `TestSessionLabels`: extracts labels from session
+
+**Note:** Tests use Allure framework (`allure.Wrap`).
+
+## Prometheus Client Usage
+
+```go
+import "github.com/prometheus/client_golang/prometheus"
+
+// Gauge: single value
+gauge := prometheus.NewGauge(prometheus.GaugeOpts{
+    Name: "tautulli_stream_count",
+    Help: "Total number of active streams.",
+})
+
+// GaugeVec: labeled values (one series per label combo)
+gaugeVec := prometheus.NewGaugeVec(prometheus.GaugeOpts{
+    Name: "tautulli_session_bandwidth_kbps",
+}, []string{"session_key", "user", ...})
+
+// Register once at init()
+prometheus.MustRegister(gauge)
+prometheus.MustRegister(gaugeVec)
+
+// Update: gauge.Set(value) or gaugeVec.With(labels).Set(value)
+```
+
+## Deployment
+
+### Docker
+
+```bash
+docker run -p 9105:9105 \
+  -e TAUTULLI_APIKEY=... \
+  ghcr.io/mainmain-rl/tautulli-exporter:latest
+```
+
+### Kubernetes (Sidecar)
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tautulli-exporter
+spec:
+  containers:
+    - name: tautulli-exporter
+      image: ghcr.io/mainmain-rl/tautulli-exporter:latest
+      ports:
+        - name: metrics
+          containerPort: 9105
+      env:
+        - name: TAUTULLI_URL
+          value: "http://127.0.0.1:8181"
+        - name: TAUTULLI_APIKEY
+          valueFrom:
+            secretKeyRef:
+              name: tautulli-exporter
+              key: apikey
+      readinessProbe:
+        httpGet:
+          path: /health
+          port: 9105
+      livenessProbe:
+        httpGet:
+          path: /health
+          port: 9105
+```
+
+**Notes:**
+- Run as a sidecar next to the Tautulli container (same pod)
+- Use `127.0.0.1` for internal service communication
+- API key should be in a Kubernetes secret
+
+## Grafana Dashboard
+
+A functional dashboard is provided in [`grafana-dashboard.json`](grafana-dashboard.json).
+Import it into Grafana to visualize the metrics.
+
+## Development Notes
+
+- The Go implementation maintains the same functionality as the original Python version
+- Async HTTP client (using Go's concurrent model)
+- Prometheus metrics with the same names and help text
+- Health checks at `/health`
+- Root endpoint at `/`
+- Environment-based configuration
+- Graceful shutdown handling
+
+## Differences from Python Version
+
+| Aspect | Go Implementation | Python Original |
+|--------|-------------------|-----------------|
+| Concurrency | Native Go goroutines | asyncio/asyncio |
+| Memory footprint | Lower (compiled) | Higher (interpreter overhead) |
+| Startup time | Faster (binary) | Slower (Python startup) |
+| Container size | Smaller (~10MB base) | Larger (~50MB+ base) |
+
+## Build & Run Locally
+
+```bash
+# Build the Go application
+go build -o tautulli-exporter .
+
+# Run with environment variables
+export TAUTULLI_APIKEY="your_api_key"
+./tautulli-exporter
+
+# Access metrics at http://localhost:9105/metrics
+```
+
+## CI/CD Workflows
+
+| Workflow | Trigger | Purpose |
+|----------|---------|---------|
+| `pre-commit` | Push to `main` + pull requests | Run pre-commit hooks locally before pushing |
+| `allure-test-summary` | PR opened, synchronize, reopened | Generate Allure test report summary |
+| `build_and_push_dev` | Push to dev* branches | Build and push Docker image to dev registry |
+| `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
+
+## Pre-commit Hooks
+
+Run `pre-commit run --all-files` before committing:
+
+| Hook | Purpose |
+|------|---------|
+| `trailing-whitespace` | Remove trailing whitespace from files |
+| `end-of-file-fixer` | Ensure files end with newline |
+| `check-yaml` | Validate YAML syntax (workflows, config) |
+| `check-merge-conflict` | Reject files with unresolved merge conflicts |
+| `check-added-large-files` | Prevent committing large files (>100MB) |
+| `go-fumpt` | Format Go code (gofumpt with strict rules) |
+| `go-test` | Run all tests (`go test ./...`) |
+| `go-lint` | Lint Go code (golangci-lint, excluding tests) |
+
+## File Structure
+
+```
+cmd/tautulli-exporter/main.go          # HTTP server entrypoint
+internal/client/client.go             # Tautulli API client
+internal/client/client_test.go        # Client tests
+internal/config/config.go             # Environment-based config loading
+internal/metrics/metrics.go           # Prometheus metrics + refresh logic
+internal/metrics/metrics_test.go      # Metric helper tests
+grafana-dashboard.json                # Grafana dashboard (optional)
+.env.example                          # Environment variable template
+.github/workflows/pre-commit.yaml     # Pre-commit hooks (lint, test, format)
+.github/workflows/allure-test-summary.yaml  # Allure test reports
+.github/workflows/build_and_push_dev.yaml   # Dev build/push workflow
+.github/workflows/build_and_push_tag.yaml   # Tag release build/push
+```
+
+## How to Extend
+
+- **New metric:** Add definition in `metrics.go`, register in `init()`, update `RefreshMetrics`.
+- **New API endpoint:** Add route in `main()` (Gin router).
+- **New scrape command:** Modify `client.GetActivity` URL params, parse new response fields.
+
+## How to Debug
+
+1. Check `/health` endpoint for service status.
+2. Check `/metrics` for latest scrape (look at `tautulli_scrape_duration_seconds`, `tautulli_up`).
+3. Review logs for "Failed to fetch activity from Tautulli".
+4. Verify env vars (especially `TAUTULLI_APIKEY`).
+
+## Gotchas
+
+1. **SSL verification:** If Tautulli uses self-signed certs, set `TAUTULLI_VERIFY_SSL=false`.
+2. **Base path:** Some Tautulli instances use `/app` or similar; configure via `TAUTULLI_BASE_PATH`.
+3. **Session bandwidth reset:** `RefreshMetrics` resets the gauge vector before updating—critical for correctness.
+4. **Graceful shutdown:** Server has 5s timeout to stop; if Tautulli doesn't respond, scrape errors accumulate.
+5. **No auth in metrics handler:** The `/metrics` endpoint doesn't require API key; only `GetActivity` does.
