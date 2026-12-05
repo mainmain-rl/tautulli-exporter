@@ -2,6 +2,15 @@
 
 This document guides AI agents working on the tautulli-exporter codebase.
 
+## Features
+
+- **Lightweight**: Written in Go for minimal resource usage
+- **Fast**: Efficient HTTP client and Prometheus metrics handling
+- **Container-friendly**: Easy to deploy in Docker/Kubernetes
+- **Health checks**: Built-in `/health` endpoint for monitoring
+- **Environment-based configuration**: All settings via environment variables
+- **Grafana Dashboard**: A functional [Grafana Dashboard](grafana-dashboard.json)
+
 ## Project Overview
 
 A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/) (Plex monitoring).
@@ -71,6 +80,9 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 |------|------|-------------|
 | `tautulli_up` | gauge | 1 if last scrape succeeded, 0 otherwise |
 | `tautulli_stream_count` | gauge | Total active streams |
+| `tautulli_stream_count_transcode` | gauge | Streams currently being transcoded |
+| `tautulli_stream_count_direct_play` | gauge | Streams in direct play |
+| `tautulli_stream_count_direct_stream` | gauge | Streams in direct stream (remux) |
 | `tautulli_bandwidth_total_kbps` | gauge | Total bandwidth across all streams, in Kbps |
 | `tautulli_bandwidth_lan_kbps` | gauge | Bandwidth used by LAN streams, in Kbps |
 | `tautulli_bandwidth_wan_kbps` | gauge | Bandwidth used by WAN streams, in Kbps |
@@ -82,14 +94,16 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 
 All configuration is via environment variables. See [`.env.example`](.env.example) for the full list:
 
-| Variable | Default | Required? |
+| Variable | Default | Required? | Description |
 |----------|---------|-----------|
-| `TAUTULLI_URL` | `http://127.0.0.1:8181` | No |
-| `TAUTULLI_APIKEY` | — | **Yes** |
-| `TAUTULLI_VERIFY_SSL` | `true` | No (false for self-signed) |
-| `LISTEN_HOST` | `0.0.0.0` | No |
-| `LISTEN_PORT` | 9105 | No |
-| `LOG_LEVEL` | `info` | No (debug, info, warn, error) |
+| `TAUTULLI_URL` | `http://127.0.0.1:8181` | No | Base URL of your Tautulli instance |
+| `TAUTULLI_APIKEY` | — | **Yes** | Tautulli API key (Settings → Web Interface) |
+| `TAUTULLI_BASE_PATH` | `""` | No | Base path if Tautulli is behind a custom HTTP_ROOT |
+| `TAUTULLI_TIMEOUT` | `5s` | No | Timeout in seconds for API calls |
+| `TAUTULLI_VERIFY_SSL` | `true` | No | false for self-signed HTTPS |
+| `LISTEN_HOST` | `0.0.0.0` | No | Host the exporter binds to |
+| `LISTEN_PORT` | 9105 | No | Port the exporter listens on |
+| `LOG_LEVEL` | `info` | No | debug, info, warn, error |
 
 ## Key Functions & Callers
 
@@ -243,8 +257,8 @@ export TAUTULLI_APIKEY="your_api_key"
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `pre-commit` | Git push (branch protection) | Run pre-commit hooks locally before pushing |
-| `allure-test-summary` | PR opened/closed/merged | Generate Allure test report summary |
+| `pre-commit` | Push to `main` + pull requests | Run pre-commit hooks locally before pushing |
+| `allure-test-summary` | PR opened, synchronize, reopened | Generate Allure test report summary |
 | `build_and_push_dev` | Push to dev* branches | Build and push Docker image to dev registry |
 | `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
 
@@ -257,6 +271,7 @@ Run `pre-commit run --all-files` before committing:
 | `trailing-whitespace` | Remove trailing whitespace from files |
 | `end-of-file-fixer` | Ensure files end with newline |
 | `check-yaml` | Validate YAML syntax (workflows, config) |
+| `check-merge-conflict` | Reject files with unresolved merge conflicts |
 | `check-added-large-files` | Prevent committing large files (>100MB) |
 | `go-fumpt` | Format Go code (gofumpt with strict rules) |
 | `go-test` | Run all tests (`go test ./...`) |
@@ -268,6 +283,7 @@ Run `pre-commit run --all-files` before committing:
 cmd/tautulli-exporter/main.go          # HTTP server entrypoint
 internal/client/client.go             # Tautulli API client
 internal/client/client_test.go        # Client tests
+internal/config/config.go             # Environment-based config loading
 internal/metrics/metrics.go           # Prometheus metrics + refresh logic
 internal/metrics/metrics_test.go      # Metric helper tests
 grafana-dashboard.json                # Grafana dashboard (optional)
