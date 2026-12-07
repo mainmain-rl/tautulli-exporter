@@ -191,7 +191,53 @@ func testSessionLabels(t *testing.T) {
 		t.Errorf("Expected title 'Test Movie', got '%s'", labels["title"])
 	}
 	if labels["ip_address"] != "1.1.1.1" {
-		t.Errorf("Expected title '1.1.1.1', got '%s'", labels["title"])
+		t.Errorf("Expected ip_address '1.1.1.1', got '%s'", labels["ip_address"])
+	}
+}
+
+func TestSessionLabelsNilValues(t *testing.T) {
+	withAllure(t, testSessionLabelsNilValues)
+}
+
+func testSessionLabelsNilValues(t *testing.T) {
+	// Tautulli omits session_key/location for some sessions; JSON decoding
+	// yields nil interface values which must not become the literal "<nil>".
+	session := client.Session{
+		SessionKey:        nil,
+		Location:          nil,
+		User:              "testuser",
+		TranscodeDecision: nil,
+		IpAddress:         "1.1.1.1",
+	}
+
+	labels := sessionLabels(session)
+
+	if labels["session_key"] != "" {
+		t.Errorf("Expected empty session_key for nil value, got %q", labels["session_key"])
+	}
+	if labels["location"] != "" {
+		t.Errorf("Expected empty location for nil value, got %q", labels["location"])
+	}
+	if labels["transcode_decision"] != "unknown" {
+		t.Errorf("Expected unknown transcode_decision for nil value, got %q", labels["transcode_decision"])
+	}
+}
+
+func TestSessionLabelsNumericSessionKey(t *testing.T) {
+	withAllure(t, testSessionLabelsNumericSessionKey)
+}
+
+func testSessionLabelsNumericSessionKey(t *testing.T) {
+	// JSON numbers decode to float64; large keys must not render in
+	// scientific notation.
+	session := client.Session{
+		SessionKey: float64(1234567890),
+	}
+
+	labels := sessionLabels(session)
+
+	if labels["session_key"] != "1234567890" {
+		t.Errorf("Expected session_key '1234567890', got %q", labels["session_key"])
 	}
 }
 
