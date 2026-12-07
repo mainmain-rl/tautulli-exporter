@@ -274,11 +274,11 @@ export TAUTULLI_APIKEY="your_api_key"
 
 ## Release Process
 
-**NEVER push directly to `main` — not even with the user's go-ahead.** All changes to `main` go through a pull request. Only feature branches (`bionic/<topic>`) and tags may be pushed.
+**NEVER push directly to `main` — not even with the user's go-ahead.** All changes to `main` go through a pull request. Only feature branches and tags may be pushed.
 
 **A tag alone is NOT a release.** Every tag must also have a matching GitHub Release. Never consider a release "done" until both the tag and the release exist.
 
-1. **Branch & implement:** work on a `bionic/<topic>` branch off `main`; run `pre-commit run --all-files` before committing (conventional commits).
+1. **Branch & implement:** work on a feature branch off `main` (any branch name); run `pre-commit run --all-files` before committing (conventional commits).
 2. **PR & merge:** push the branch, open a PR against `main` (`gh pr create`), get it merged **through GitHub** (never `git push origin main`).
 3. **Sync main:** `git checkout main && git pull --ff-only origin main`.
 4. **Bump the version:** follow semver from the latest tag (`git tag --sort=-v:refname | head -1`): patch for fixes, **minor for new features**, major for breaking changes.
