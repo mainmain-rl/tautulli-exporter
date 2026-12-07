@@ -272,6 +272,22 @@ export TAUTULLI_APIKEY="your_api_key"
 | `build_and_push_dev` | Push to dev* branches | Build and push Docker image to dev registry |
 | `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
 
+## Release Process
+
+**A tag alone is NOT a release.** Every tag must also have a matching GitHub Release. Never consider a release "done" until both the tag and the release exist.
+
+1. **Branch & implement:** work on a `bionic/<topic>` branch off `main`; run `pre-commit run --all-files` before committing (conventional commits).
+2. **PR & merge:** push the branch, open a PR against `main` (`gh pr create`), get it merged.
+3. **Sync main:** `git checkout main && git pull --ff-only origin main`.
+4. **Bump the version:** follow semver from the latest tag (`git tag --sort=-v:refname | head -1`): patch for fixes, **minor for new features**, major for breaking changes.
+5. **Tag & push:** `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" && git push origin vX.Y.Z` — this triggers the `Tag release` workflow, which publishes the Docker image(s) to GHCR (`semver` patterns: `X.Y.Z`, `X.Y`, `latest` only for default-branch tags).
+6. **Create the GitHub Release:** `gh release create vX.Y.Z --title "vX.Y.Z" --generate-notes`. **This step is mandatory** — pushing a tag without creating the release leaves the release half-done.
+7. **Verify:** confirm the `Tag release` workflow succeeded (`gh run list`) and the release page exists (`gh release view vX.Y.Z`).
+
+**Pre-release tags:** for changes under review, an annotated tag `vX.Y.Z-dev` (e.g. `v2.1.0-dev`) may be pushed from the PR commit; its GitHub Release must be created with `--prerelease`.
+
+**Never push unless the user explicitly asks; never publish a release without the user's go-ahead.**
+
 ## Pre-commit Hooks
 
 Run `pre-commit run --all-files` before committing:
