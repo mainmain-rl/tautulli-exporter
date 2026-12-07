@@ -17,8 +17,8 @@ COPY cmd/. cmd/.
 # Build the application
 RUN CGO_ENABLED=0 GOOS=linux go build -o tautulli-exporter ./cmd/tautulli-exporter
 
-# Final stage (pinned by digest for reproducible builds)
-FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+# Final stage
+FROM alpine:latest
 
 WORKDIR /app
 
