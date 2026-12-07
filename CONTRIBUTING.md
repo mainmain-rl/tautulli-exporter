@@ -30,6 +30,17 @@ Thanks for contributing to tautulli-exporter! This is a community repo — issue
 | Pull request template | `PR_TEMPLATE.md` |
 | Pre-commit hooks | `.pre-commit-config.yaml` |
 
+## Dev releases (preview Docker images)
+
+To build a dev/preview Docker image, push a branch whose name starts with `dev`
+(`dev-*` or `dev/*`). The `build_and_push_dev` workflow then builds the image on
+every push and publishes it to GHCR tagged with the branch name, e.g. a branch
+`dev-my-fix` produces `ghcr.io/mainmain-rl/tautulli-exporter:dev-my-fix`.
+
+Dev images are for testing only — they are **not** official releases. Official
+releases follow the semver tag + GitHub Release process documented in
+[`AGENTS.md`](AGENTS.md).
+
 ## Code of conduct
 
 Please be respectful and constructive in issues, discussions, and pull requests.
