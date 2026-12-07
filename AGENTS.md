@@ -269,8 +269,14 @@ export TAUTULLI_APIKEY="your_api_key"
 |----------|---------|---------|
 | `pre-commit` | Push to `main` + pull requests | Run pre-commit hooks locally before pushing |
 | `allure-test-summary` | PR opened, synchronize, reopened | Generate Allure test report summary |
-| `build_and_push_dev` | Push to dev* branches | Build and push Docker image to dev registry |
+| `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
 | `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
+
+## Dev Releases (Preview Images)
+
+**To build a dev Docker image, the branch name must begin with `dev`** (`dev-*` or `dev/*` — enforced by the `build_and_push_dev` workflow trigger `branches: [dev-*,dev/*]`). The workflow publishes an image tagged with the branch name to GHCR on every push, e.g. branch `dev-my-fix` → `ghcr.io/mainmain-rl/tautulli-exporter:dev-my-fix`.
+
+Dev images are testing artifacts only and never replace an official release. Only semver tags (`vX.Y.Z`) with a matching GitHub Release (see Release Process below) count as releases.
 
 ## Release Process
 
