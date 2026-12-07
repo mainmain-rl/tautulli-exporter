@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +20,38 @@ import (
 )
 
 var Version string = "2.0.1"
+
+// parseLogLevel maps a LOG_LEVEL string (debug, info, warn, error) to a
+// slog.Level. Unknown or empty values fall back to info.
+func parseLogLevel(level string) slog.Level {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// newLogger builds a slog logger writing text logs to stderr, filtered by
+// the requested level.
+func newLogger(level string) *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		Level: parseLogLevel(level),
+	}))
+}
+
+// ginModeFor maps LOG_LEVEL to the closest gin mode: debug enables gin's
+// debug mode (verbose route logging), anything else uses release mode.
+func ginModeFor(level string) string {
+	if parseLogLevel(level) == slog.LevelDebug {
+		return gin.DebugMode
+	}
+	return gin.ReleaseMode
+}
 
 // HealthCheckHandler handles health checks
 func HealthCheckHandler(c *gin.Context) {
@@ -36,13 +70,34 @@ func RootHandler(c *gin.Context) {
 	})
 }
 
+// newRouter builds the Gin router with all HTTP routes.
+func newRouter() *gin.Engine {
+	router := gin.Default()
+
+	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
+	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
+
+	// Health endpoint
+	router.GET("/health", HealthCheckHandler)
+
+	// Root endpoint
+	router.GET("/", RootHandler)
+
+	return router
+}
+
 func main() {
 	// Load configuration
 	cfg := config.LoadConfig(Version)
 
+	// Structured logging, filtered by LOG_LEVEL
+	logger := newLogger(cfg.LogLevel)
+	slog.SetDefault(logger)
+
 	// Validate required configuration
 	if cfg.TautulliAPIKey == "" {
-		log.Fatal("TAUTULLI_APIKEY environment variable is required")
+		logger.Error("TAUTULLI_APIKEY environment variable is required")
+		os.Exit(1)
 	}
 
 	// Create Tautulli client
@@ -56,17 +111,8 @@ func main() {
 	tautulliClient := client.NewTautulliClient(tautulliConfig)
 
 	// Set up Gin HTTP server
-	gin.SetMode(gin.ReleaseMode)
-	router := gin.Default()
-
-	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
-	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
-
-	// Health endpoint
-	router.GET("/health", HealthCheckHandler)
-
-	// Root endpoint
-	router.GET("/", RootHandler)
+	gin.SetMode(ginModeFor(cfg.LogLevel))
+	router := newRouter()
 
 	// Handle graceful shutdown: cancelling this context stops the refresh loop
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -75,22 +121,23 @@ func main() {
 	// Background refresh loop keeps the Prometheus registry up to date
 	go metrics.StartAutoRefresh(ctx, tautulliClient, cfg.TautulliRefreshInterval)
 
-	log.Print("Thanks to use Tautulli Exporter ! (https://github.com/mainmain-rl/tautulli-exporter)")
-	log.Printf("Starting tautulli-exporter: %s", cfg.Version)
-	log.Printf("Tautulli instance target: %s", cfg.TautulliURL)
-	log.Printf("Tautulli refresh interval: %s", cfg.TautulliRefreshInterval)
-	log.Printf("HTTP server listening on port: %d", cfg.ListenPort)
+	logger.Info("Thanks to use Tautulli Exporter!", "repository", "https://github.com/mainmain-rl/tautulli-exporter")
+	logger.Info("Starting tautulli-exporter", "version", cfg.Version)
+	logger.Info("Tautulli instance target", "url", cfg.TautulliURL)
+	logger.Info("Tautulli refresh interval", "interval", cfg.TautulliRefreshInterval.String())
+	logger.Info("HTTP server listening", "host", cfg.ListenHost, "port", cfg.ListenPort)
 
 	// Start server in goroutine
 	server := &http.Server{Addr: fmt.Sprintf("%s:%d", cfg.ListenHost, cfg.ListenPort), Handler: router}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server failed: %v", err)
+			logger.Error("Server failed", "error", err)
+			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	log.Println("Shutting down server...")
+	logger.Info("Shutting down server...")
 
 	// Create shutdown context with timeout
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -98,8 +145,8 @@ func main() {
 
 	// Shutdown the server
 	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Printf("Server shutdown error: %v", err)
+		logger.Warn("Server shutdown error", "error", err)
 	}
 
-	log.Println("tautulli-exporter shut down cleanly")
+	logger.Info("tautulli-exporter shut down cleanly")
 }

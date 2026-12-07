@@ -198,17 +198,37 @@ func sessionTitle(session client.Session) string {
 	return "unknown"
 }
 
+// labelValue converts an arbitrary JSON value to a Prometheus label string.
+// A missing (nil) value becomes an empty string instead of the literal "<nil>",
+// and JSON numbers are formatted without scientific notation.
+func labelValue(value interface{}) string {
+	if value == nil {
+		return ""
+	}
+
+	switch v := value.(type) {
+	case string:
+		return v
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(v)
+	default:
+		return fmt.Sprintf("%v", value)
+	}
+}
+
 // sessionLabels extracts labels for a session
 func sessionLabels(session client.Session) prometheus.Labels {
 	return prometheus.Labels{
-		"session_key":        fmt.Sprintf("%v", session.SessionKey),
+		"session_key":        labelValue(session.SessionKey),
 		"user":               session.User,
 		"player":             session.Player,
 		"product":            session.Product,
 		"platform":           session.Platform,
 		"transcode_decision": normalizeTranscodeDecision(session.TranscodeDecision),
 		"state":              session.State,
-		"location":           fmt.Sprintf("%v", session.Location),
+		"location":           labelValue(session.Location),
 		"media_type":         session.MediaType,
 		"title":              sessionTitle(session),
 		"ip_address":         session.IpAddress,
