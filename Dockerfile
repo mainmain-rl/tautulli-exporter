@@ -25,6 +25,9 @@ WORKDIR /app
 # Copy the binary from the builder stage
 COPY --from=builder /app/tautulli-exporter .
 
+# Run as a non-root user
+USER nobody
+
 # Expose the metrics port
 EXPOSE 9105
 
