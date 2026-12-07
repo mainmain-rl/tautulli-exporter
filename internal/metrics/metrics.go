@@ -4,13 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"tautulli-exporter/internal/client"
 )
@@ -28,7 +26,11 @@ const (
 	MetricScrapeDuration          = "tautulli_scrape_duration_seconds"
 	MetricScrapeErrorsTotal       = "tautulli_scrape_errors_total"
 	MetricSessionBandwidthKbps    = "tautulli_session_bandwidth_kbps"
+	MetricLastScrapeTimestamp     = "tautulli_last_scrape_timestamp_seconds"
 )
+
+// DefaultRefreshInterval is used when a non-positive interval is provided.
+const DefaultRefreshInterval = 30 * time.Second
 
 // Metrics holds all Prometheus metrics
 var (
@@ -82,6 +84,11 @@ var (
 		Help: "Total number of failed scrapes of the Tautulli API.",
 	})
 
+	lastScrapeTimestamp = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: MetricLastScrapeTimestamp,
+		Help: "Unix timestamp of the last attempt to scrape the Tautulli API (success or failure).",
+	})
+
 	sessionBandwidthKbps = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: MetricSessionBandwidthKbps,
 		Help: "Live bandwidth of a single active stream, in Kbps. One time series per currently active session; use `sum by (user)`, `sum by (transcode_decision)`, etc. to break it down.",
@@ -101,6 +108,7 @@ func init() {
 	prometheus.MustRegister(scrapeDurationSeconds)
 	prometheus.MustRegister(scrapeErrorsTotal)
 	prometheus.MustRegister(sessionBandwidthKbps)
+	prometheus.MustRegister(lastScrapeTimestamp)
 }
 
 // asFloat64 converts various types to float64 with a default
@@ -207,11 +215,36 @@ func sessionLabels(session client.Session) prometheus.Labels {
 	}
 }
 
-// RefreshMetrics updates all metrics from Tautulli data
+// StartAutoRefresh polls Tautulli in the background at the given interval and
+// keeps the Prometheus registry continuously up to date. It blocks until ctx is
+// cancelled, so callers should run it in a goroutine tied to the app lifecycle.
+func StartAutoRefresh(ctx context.Context, c *client.TautulliClient, interval time.Duration) {
+	if interval <= 0 {
+		interval = DefaultRefreshInterval
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		RefreshMetrics(c)
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// RefreshMetrics performs a single scrape of the Tautulli API and updates all
+// metrics in the registry. It is called by StartAutoRefresh, not by the HTTP
+// handler: /metrics always serves the latest cached values.
 func RefreshMetrics(client *client.TautulliClient) {
 	start := time.Now()
 	defer func() {
 		scrapeDurationSeconds.Observe(time.Since(start).Seconds())
+		lastScrapeTimestamp.Set(float64(time.Now().Unix()))
 	}()
 
 	activity, err := client.GetActivity(context.Background())
@@ -237,14 +270,5 @@ func RefreshMetrics(client *client.TautulliClient) {
 		labels := sessionLabels(session)
 		bandwidth := asInt(session.Bandwidth, 0)
 		sessionBandwidthKbps.With(labels).Set(float64(bandwidth))
-	}
-}
-
-// MetricsHandler handles metrics requests
-func MetricsHandler(client *client.TautulliClient) http.HandlerFunc {
-	handler := promhttp.Handler()
-	return func(w http.ResponseWriter, r *http.Request) {
-		RefreshMetrics(client)
-		handler.ServeHTTP(w, r)
 	}
 }

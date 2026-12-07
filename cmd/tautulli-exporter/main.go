@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	gin "github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"tautulli-exporter/internal/client"
 	"tautulli-exporter/internal/config"
@@ -59,11 +59,8 @@ func main() {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.Default()
 
-	// Metrics endpoint
-	router.GET("/metrics", func(c *gin.Context) {
-		// Call the metrics handler
-		metrics.MetricsHandler(tautulliClient)(c.Writer, c.Request)
-	})
+	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
+	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 	// Health endpoint
 	router.GET("/health", HealthCheckHandler)
@@ -71,13 +68,17 @@ func main() {
 	// Root endpoint
 	router.GET("/", RootHandler)
 
-	// Handle graceful shutdown
-	sigChan := make(chan os.Signal, 1)
-	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	// Handle graceful shutdown: cancelling this context stops the refresh loop
+	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+
+	// Background refresh loop keeps the Prometheus registry up to date
+	go metrics.StartAutoRefresh(ctx, tautulliClient, cfg.TautulliRefreshInterval)
 
 	log.Print("Thanks to use Tautulli Exporter ! (https://github.com/mainmain-rl/tautulli-exporter)")
 	log.Printf("Starting tautulli-exporter: %s", cfg.Version)
 	log.Printf("Tautulli instance target: %s", cfg.TautulliURL)
+	log.Printf("Tautulli refresh interval: %s", cfg.TautulliRefreshInterval)
 	log.Printf("HTTP server listening on port: %d", cfg.ListenPort)
 
 	// Start server in goroutine
@@ -88,15 +89,15 @@ func main() {
 		}
 	}()
 
-	<-sigChan
+	<-ctx.Done()
 	log.Println("Shutting down server...")
 
 	// Create shutdown context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	// Shutdown the server
-	if err := server.Shutdown(ctx); err != nil {
+	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Printf("Server shutdown error: %v", err)
 	}
 

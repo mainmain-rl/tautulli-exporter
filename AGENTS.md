@@ -18,9 +18,9 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 ![Logo](images/tautulli_exporter_logo.png)
 
 **What it does:**
-1. Calls Tautulli's `/api/v2?cmd=get_activity` API periodically
-2. Scrapes streaming session data (count, bandwidth by type)
-3. Exposes everything as Prometheus metrics on `/metrics`
+1. Calls Tautulli's `/api/v2?cmd=get_activity` API periodically in the background (default every 30s)
+2. Scrapes streaming session data (count, bandwidth by type) into the Prometheus registry
+3. Exposes everything as Prometheus metrics on `/metrics` (serves the latest cached values; never calls Tautulli itself)
 
 **Expected load:** Single instance, one Tautulli server. Not multi-tenant or high-concurrency.
 
@@ -89,6 +89,7 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
 | `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
 | `tautulli_session_bandwidth_kbps` | gauge_vec | Per-session bandwidth (10 label strings) |
+| `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 
 ## Configuration
 
@@ -101,6 +102,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_BASE_PATH` | `""` | No | Base path if Tautulli is behind a custom HTTP_ROOT |
 | `TAUTULLI_TIMEOUT` | `5s` | No | Timeout in seconds for API calls |
 | `TAUTULLI_VERIFY_SSL` | `true` | No | false for self-signed HTTPS |
+| `TAUTULLI_REFRESH_INTERVAL` | `30` | No | Background poll interval, in seconds |
 | `LISTEN_HOST` | `0.0.0.0` | No | Host the exporter binds to |
 | `LISTEN_PORT` | 9105 | No | Port the exporter listens on |
 | `LOG_LEVEL` | `info` | No | debug, info, warn, error |
@@ -120,12 +122,18 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - Calls `client.GetActivity()`
 - Updates all Prometheus gauges
 - Resets session bandwidth gauge vector before updating
-- **Caller:** `metrics.MetricsHandler()` → HTTP `/metrics` handler
+- **Caller:** `metrics.StartAutoRefresh()` (background loop)
+
+### `metrics.StartAutoRefresh(ctx, client, interval)`
+- Runs `RefreshMetrics` immediately, then every `interval`
+- Stops when `ctx` is cancelled (wired to SIGINT/SIGTERM in `main()`)
+- **Caller:** `main()` in a goroutine
 
 ### `main()`
 - Loads config from env vars
 - Validates `TAUTULLI_APIKEY` (required)
-- Sets up Gin router with `/`, `/health`, `/metrics`
+- Starts the background auto-refresh loop
+- Sets up Gin router with `/`, `/health`, `/metrics` (served from `promhttp`, cached values)
 - Starts HTTP server in goroutine
 - Waits for SIGINT/SIGTERM, then graceful shutdown (5s timeout)
 
@@ -138,6 +146,8 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - `TestGetActivityTimeout`: context deadline exceeded
 
 ### Metrics tests (`internal/metrics/*_test.go`)
+- `TestRefreshMetricsSuccess` / `TestRefreshMetricsFailure`: full refresh against a mock Tautulli server
+- `TestStartAutoRefresh`: background loop polls and stops on context cancellation
 - `TestAsFloat64`: type conversion (nil, int, float64, string)
 - `TestAsInt`: type conversion
 - `TestNormalizeTranscodeDecision`: maps Tautulli strings to stable labels

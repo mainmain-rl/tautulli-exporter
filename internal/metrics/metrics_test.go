@@ -1,11 +1,18 @@
 package metrics
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"tautulli-exporter/internal/client"
 
 	allure "github.com/allure-framework/allure-go/commons/gotest"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 func withAllure(t *testing.T, test func(*testing.T)) {
@@ -185,5 +192,128 @@ func testSessionLabels(t *testing.T) {
 	}
 	if labels["ip_address"] != "1.1.1.1" {
 		t.Errorf("Expected title '1.1.1.1', got '%s'", labels["title"])
+	}
+}
+
+// newActivityServer returns a mock Tautulli server serving get_activity responses.
+func newActivityServer(t *testing.T, activity map[string]interface{}, calls *atomic.Int64) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls != nil {
+			calls.Add(1)
+		}
+		response := map[string]interface{}{
+			"response": map[string]interface{}{
+				"result": "success",
+				"data":   activity,
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+}
+
+func TestRefreshMetricsSuccess(t *testing.T) {
+	withAllure(t, testRefreshMetricsSuccess)
+}
+
+func testRefreshMetricsSuccess(t *testing.T) {
+	server := newActivityServer(t, map[string]interface{}{
+		"stream_count":           float64(2),
+		"stream_count_transcode": float64(1),
+		"total_bandwidth":        float64(250.5),
+		"lan_bandwidth":          float64(100),
+		"wan_bandwidth":          float64(150.5),
+		"sessions":               []interface{}{},
+	}, nil)
+	defer server.Close()
+
+	c := client.NewTautulliClient(client.Config{
+		TautulliURL:     server.URL,
+		TautulliAPIKey:  "test-key",
+		TautulliTimeout: 5 * time.Second,
+	})
+
+	RefreshMetrics(c)
+
+	if got := testutil.ToFloat64(up); got != 1 {
+		t.Errorf("Expected tautulli_up=1, got %v", got)
+	}
+	if got := testutil.ToFloat64(streamCount); got != 2 {
+		t.Errorf("Expected stream_count=2, got %v", got)
+	}
+	if got := testutil.ToFloat64(bandwidthTotalKbps); got != 250.5 {
+		t.Errorf("Expected total bandwidth=250.5, got %v", got)
+	}
+}
+
+func TestRefreshMetricsFailure(t *testing.T) {
+	withAllure(t, testRefreshMetricsFailure)
+}
+
+func testRefreshMetricsFailure(t *testing.T) {
+	// Unreachable address makes GetActivity fail.
+	c := client.NewTautulliClient(client.Config{
+		TautulliURL:     "http://127.0.0.1:1",
+		TautulliAPIKey:  "test-key",
+		TautulliTimeout: 500 * time.Millisecond,
+	})
+
+	RefreshMetrics(c)
+
+	if got := testutil.ToFloat64(up); got != 0 {
+		t.Errorf("Expected tautulli_up=0 after failed scrape, got %v", got)
+	}
+}
+
+func TestStartAutoRefresh(t *testing.T) {
+	withAllure(t, testStartAutoRefresh)
+}
+
+func testStartAutoRefresh(t *testing.T) {
+	var calls atomic.Int64
+	server := newActivityServer(t, map[string]interface{}{
+		"stream_count": float64(1),
+	}, &calls)
+	defer server.Close()
+
+	c := client.NewTautulliClient(client.Config{
+		TautulliURL:     server.URL,
+		TautulliAPIKey:  "test-key",
+		TautulliTimeout: 5 * time.Second,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		StartAutoRefresh(ctx, c, 20*time.Millisecond)
+		close(done)
+	}()
+
+	// The loop should refresh repeatedly while the context is live.
+	deadline := time.After(2 * time.Second)
+	for calls.Load() < 2 {
+		select {
+		case <-deadline:
+			cancel()
+			t.Fatalf("Expected at least 2 refreshes, got %d", calls.Load())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartAutoRefresh did not stop after context cancellation")
+	}
+
+	// After cancellation, no further requests should be made.
+	afterCancel := calls.Load()
+	time.Sleep(100 * time.Millisecond)
+	if got := calls.Load(); got != afterCancel {
+		t.Errorf("Expected no refreshes after cancellation, got %d more", got-afterCancel)
 	}
 }
