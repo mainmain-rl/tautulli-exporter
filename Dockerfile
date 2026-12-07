@@ -17,13 +17,16 @@ COPY cmd/. cmd/.
 # Build the application
 RUN CGO_ENABLED=0 GOOS=linux go build -o tautulli-exporter ./cmd/tautulli-exporter
 
-# Final stage
-FROM alpine:latest
+# Final stage (pinned by digest for reproducible builds)
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 WORKDIR /app
 
 # Copy the binary from the builder stage
 COPY --from=builder /app/tautulli-exporter .
+
+# Run as a non-root user
+USER nobody
 
 # Expose the metrics port
 EXPOSE 9105
