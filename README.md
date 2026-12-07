@@ -30,6 +30,7 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
 | `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
 | `tautulli_session_bandwidth_kbps` | gauge | Bandwidth by session (one time series per active session) |
+| `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 
 ## Configuration
 
@@ -40,6 +41,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_URL` | `http://127.0.0.1:8181` | Base URL of your Tautulli instance |
 | `TAUTULLI_APIKEY` | — | **Required.** Tautulli API key (Settings → Web Interface) |
 | `TAUTULLI_VERIFY_SSL` | `true` | Set to `false` for self-signed HTTPS |
+| `TAUTULLI_REFRESH_INTERVAL` | `30` | Background poll interval, in seconds (values are cached and served on `/metrics`) |
 | `LISTEN_PORT` | `9105` | Port the exporter listens on |
 | `LISTEN_HOST` | `0.0.0.0` | Host the exporter binds to |
 | `LOG_LEVEL` | `info` | Logging level (debug, info, warn, error) |
