@@ -14,8 +14,9 @@ RUN go mod verify
 COPY internal/. internal/.
 COPY cmd/. cmd/.
 
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -o tautulli-exporter ./cmd/tautulli-exporter
+# Build the application (version injected at build time; defaults to "dev")
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags "-X main.Version=${VERSION}" -o tautulli-exporter ./cmd/tautulli-exporter
 
 # Final stage
 FROM alpine:latest

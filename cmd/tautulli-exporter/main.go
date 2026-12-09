@@ -19,7 +19,10 @@ import (
 	"tautulli-exporter/internal/metrics"
 )
 
-var Version string = "2.0.1"
+// Version is the application version. It is overridden at build time via
+// -ldflags "-X main.Version=<version>" (see Dockerfile); the default is a
+// placeholder for local/dev builds and is never bumped by hand.
+var Version string = "dev"
 
 // parseLogLevel maps a LOG_LEVEL string (debug, info, warn, error) to a
 // slog.Level. Unknown or empty values fall back to info.
