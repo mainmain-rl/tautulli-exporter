@@ -3,8 +3,11 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,7 +169,11 @@ func TestGetActivityTimeout(t *testing.T) {
 func testGetActivityTimeout(t *testing.T) {
 	// Create a test server that times out
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(10 * time.Second) // Longer than our timeout
+		// Hang until the client gives up (longer than our timeout)
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
 	}))
 	defer server.Close()
 
@@ -185,7 +192,79 @@ func testGetActivityTimeout(t *testing.T) {
 		t.Fatal("Expected timeout error, got nil")
 	}
 
-	if err.Error() != "failed to make request: Get \"http://127.0.0.1:8080/base/api/v2?apikey=test-key&cmd=get_activity\": context deadline exceeded" {
-		t.Logf("Got timeout error: %v", err)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Expected a deadline exceeded error, got %v", err)
+	}
+
+	if strings.Contains(err.Error(), "test-key") {
+		t.Errorf("Error message leaks the API key: %v", err)
+	}
+}
+
+func TestGetActivityConnectionErrorRedactsAPIKey(t *testing.T) {
+	withAllure(t, testGetActivityConnectionErrorRedactsAPIKey)
+}
+
+func testGetActivityConnectionErrorRedactsAPIKey(t *testing.T) {
+	// Grab a free port, then close the listener so the connection is refused
+	server := httptest.NewServer(http.NotFoundHandler())
+	serverURL := server.URL
+	server.Close()
+
+	const apiKey = "s3cr3t+key/with=chars"
+	client := NewTautulliClient(Config{
+		TautulliURL:       serverURL,
+		TautulliAPIKey:    apiKey,
+		TautulliTimeout:   time.Second,
+		TautulliVerifySSL: true,
+	})
+
+	_, err := client.GetActivity(context.Background())
+	if err == nil {
+		t.Fatal("Expected a connection error, got nil")
+	}
+
+	msg := err.Error()
+	if strings.Contains(msg, apiKey) || strings.Contains(msg, url.QueryEscape(apiKey)) {
+		t.Errorf("Error message leaks the API key: %s", msg)
+	}
+	if !strings.Contains(msg, "apikey="+redactedAPIKey) {
+		t.Errorf("Expected the API key to be replaced by %q, got: %s", redactedAPIKey, msg)
+	}
+
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Errorf("Expected the error to still unwrap to *url.Error, got %T", err)
+	}
+}
+
+func TestGetActivityEscapesAPIKey(t *testing.T) {
+	withAllure(t, testGetActivityEscapesAPIKey)
+}
+
+func testGetActivityEscapesAPIKey(t *testing.T) {
+	const apiKey = "key&cmd=other"
+	var gotKey, gotCmd string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.URL.Query().Get("apikey")
+		gotCmd = r.URL.Query().Get("cmd")
+		_, _ = w.Write([]byte(`{"response":{"result":"success","data":{}}}`))
+	}))
+	defer server.Close()
+
+	client := NewTautulliClient(Config{
+		TautulliURL:       server.URL,
+		TautulliAPIKey:    apiKey,
+		TautulliTimeout:   time.Second,
+		TautulliVerifySSL: true,
+	})
+	if _, err := client.GetActivity(context.Background()); err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if gotKey != apiKey {
+		t.Errorf("Expected apikey %q, got %q", apiKey, gotKey)
+	}
+	if gotCmd != "get_activity" {
+		t.Errorf("Expected cmd get_activity, got %q", gotCmd)
 	}
 }

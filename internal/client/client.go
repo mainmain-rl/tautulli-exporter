@@ -4,10 +4,17 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
+
+// redactedAPIKey replaces the API key wherever it would otherwise appear in
+// error messages (and therefore in logs).
+const redactedAPIKey = "REDACTED"
 
 // Config holds the application configuration
 type Config struct {
@@ -85,17 +92,20 @@ type APIResponse struct {
 
 // GetActivity fetches current activity from Tautulli
 func (c *TautulliClient) GetActivity(ctx context.Context) (*TautulliActivity, error) {
-	url := fmt.Sprintf("%s%s/api/v2?apikey=%s&cmd=get_activity",
-		c.config.TautulliURL, c.config.TautulliBasePath, c.config.TautulliAPIKey)
+	query := url.Values{}
+	query.Set("apikey", c.config.TautulliAPIKey)
+	query.Set("cmd", "get_activity")
+	requestURL := fmt.Sprintf("%s%s/api/v2?%s",
+		c.config.TautulliURL, c.config.TautulliBasePath, query.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", c.redactError(err))
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to make request: %w", err)
+		return nil, fmt.Errorf("failed to make request: %w", c.redactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -118,4 +128,38 @@ func (c *TautulliClient) GetActivity(ctx context.Context) (*TautulliActivity, er
 	}
 
 	return &activity, nil
+}
+
+// redactError removes the API key from an error before it is returned to
+// callers, which log it. Errors from net/http embed the full request URL,
+// including the apikey query parameter, so they would otherwise leak the key.
+func (c *TautulliClient) redactError(err error) error {
+	if err == nil || c.config.TautulliAPIKey == "" {
+		return err
+	}
+
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		redacted := *urlErr
+		redacted.URL = c.redact(urlErr.URL)
+		if redacted.Err != nil && strings.Contains(redacted.Err.Error(), c.config.TautulliAPIKey) {
+			redacted.Err = errors.New(c.redact(redacted.Err.Error()))
+		}
+		return &redacted
+	}
+
+	if strings.Contains(err.Error(), c.config.TautulliAPIKey) {
+		return errors.New(c.redact(err.Error()))
+	}
+	return err
+}
+
+// redact replaces every occurrence of the API key (raw and query-escaped).
+func (c *TautulliClient) redact(s string) string {
+	key := c.config.TautulliAPIKey
+	s = strings.ReplaceAll(s, key, redactedAPIKey)
+	if escaped := url.QueryEscape(key); escaped != key {
+		s = strings.ReplaceAll(s, escaped, redactedAPIKey)
+	}
+	return s
 }

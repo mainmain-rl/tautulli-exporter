@@ -275,6 +275,10 @@ export TAUTULLI_APIKEY="your_api_key"
 | `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
 | `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
 
+### Dependency updates
+
+[Dependabot](.github/dependabot.yml) opens weekly PRs for Go modules, GitHub Actions (SHA pins included) and the Dockerfile base images. Minor/patch updates are grouped per ecosystem; major updates come one per PR. Tools pinned in `mise.toml` (Go, golangci-lint, gofumpt, pre-commit) are not covered and are bumped by hand.
+
 ## Dev Releases (Preview Images)
 
 **To build a dev Docker image, the branch name must begin with `dev`** (`dev-*` or `dev/*` — enforced by the `build_and_push_dev` workflow trigger `branches: [dev-*,dev/*]`). The workflow publishes an image tagged with the branch name to GHCR on every push, e.g. branch `dev-my-fix` → `ghcr.io/mainmain-rl/tautulli-exporter:dev-my-fix`.
