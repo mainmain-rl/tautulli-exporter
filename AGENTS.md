@@ -272,6 +272,8 @@ export TAUTULLI_APIKEY="your_api_key"
 | `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
 | `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
 
+Both image workflows call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance). `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
+
 ## Dev Releases (Preview Images)
 
 **To build a dev Docker image, the branch name must begin with `dev`** (`dev-*` or `dev/*` — enforced by the `build_and_push_dev` workflow trigger `branches: [dev-*,dev/*]`). The workflow publishes an image tagged with the branch name to GHCR on every push, e.g. branch `dev-my-fix` → `ghcr.io/mainmain-rl/tautulli-exporter:dev-my-fix`.
@@ -288,11 +290,10 @@ Dev images are testing artifacts only and never replace an official release. Onl
 2. **PR & merge:** push the branch, open a PR against `main` (`gh pr create`), get it merged **through GitHub** (never `git push origin main`).
 3. **Sync main:** `git checkout main && git pull --ff-only origin main`.
 4. **Bump the version:** follow semver from the latest tag (`git tag --sort=-v:refname | head -1`): patch for fixes, **minor for new features**, major for breaking changes.
-5. **Tag & push:** `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" && git push origin vX.Y.Z` — this triggers the `Tag release` workflow, which publishes the Docker image(s) to GHCR (`semver` patterns: `X.Y.Z`, `X.Y`, `latest` only for default-branch tags).
-6. **Create the GitHub Release:** `gh release create vX.Y.Z --title "vX.Y.Z" --generate-notes`. **This step is mandatory** — pushing a tag without creating the release leaves the release half-done.
-7. **Verify:** confirm the `Tag release` workflow succeeded (`gh run list`) and the release page exists (`gh release view vX.Y.Z`).
+5. **Tag & push:** `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" && git push origin vX.Y.Z`. This triggers the `Tag release` workflow, which runs the tests, publishes the Docker image(s) to GHCR (tags `X.Y.Z`, `X.Y` and `latest`; pre-releases only get `X.Y.Z-suffix`), then **creates the GitHub Release** (`--generate-notes`).
+6. **Verify:** confirm the `Tag release` workflow succeeded (`gh run list`) and the release page exists (`gh release view vX.Y.Z`). If the `release` job failed, rerun it, or create the release by hand: `gh release create vX.Y.Z --title "vX.Y.Z" --generate-notes --verify-tag`. A tag without its release is not done.
 
-**Pre-release tags:** for changes under review, an annotated tag `vX.Y.Z-dev` (e.g. `v2.1.0-dev`) may be pushed from the PR commit; its GitHub Release must be created with `--prerelease`.
+**Pre-release tags:** for changes under review, an annotated tag `vX.Y.Z-dev` (e.g. `v2.1.0-dev`) may be pushed from the PR commit; the workflow creates its GitHub Release with `--prerelease`.
 
 **Never push unless the user explicitly asks; never publish a release without the user's go-ahead; never push to `main` directly, under any circumstance.**
 

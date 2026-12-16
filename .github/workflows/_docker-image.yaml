@@ -1,0 +1,129 @@
+# Reusable workflow: build, scan and push the multi-arch Docker image to GHCR.
+# Called by build_and_push_dev.yaml and build_and_push_tag.yaml.
+#
+# Actions are pinned by commit SHA because this workflow can write packages;
+# Dependabot keeps the pins (and the "# vX.Y.Z" comments) up to date.
+name: Docker image
+
+on:
+  workflow_call:
+    inputs:
+      tags:
+        description: docker/metadata-action "tags" specification
+        required: true
+        type: string
+      version:
+        description: Version injected in the binary (main.Version, shown on /health)
+        required: true
+        type: string
+    outputs:
+      digest:
+        description: Digest of the pushed image
+        value: ${{ jobs.image.outputs.digest }}
+
+env:
+  REGISTRY: ghcr.io
+  # aquasec/trivy:0.76.2, pinned by digest
+  TRIVY_IMAGE: aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Normalize version (v1.2.3 -> 1.2.3)
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$VERSION" =~ ^v[0-9] ]]; then VERSION="${VERSION#v}"; fi
+          echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Lowercase image name
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: echo "name=${REGISTRY}/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Extract metadata (tags, labels)
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: ${{ inputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.value }}
+
+      - name: Build image for scanning (amd64)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          build-args: |
+            VERSION=${{ steps.version.outputs.value }}
+          platforms: linux/amd64
+          load: true
+          tags: tautulli-exporter:scan
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan image with Trivy (fail on fixable HIGH/CRITICAL)
+        run: |
+          docker save tautulli-exporter:scan -o image.tar
+          docker run --rm -v "$PWD:/work" "$TRIVY_IMAGE" image \
+            --input /work/image.tar \
+            --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 --no-progress
+          rm -f image.tar
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push (amd64 + arm64, SBOM + provenance)
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          build-args: |
+            VERSION=${{ steps.version.outputs.value }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          {
+            echo "### Docker image pushed"
+            echo "- Version: \`${VERSION}\`"
+            echo "- Digest: \`${DIGEST}\`"
+            echo "- Tags:"
+            echo "${TAGS}" | sed 's/^/  - `/; s/$/`/'
+          } >> "$GITHUB_STEP_SUMMARY"
