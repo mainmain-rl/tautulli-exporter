@@ -103,3 +103,26 @@ func TestRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestRouterSkipsProbesInAccessLog(t *testing.T) {
+	gin.SetMode(gin.ReleaseMode)
+	defer gin.SetMode(gin.TestMode)
+
+	var buf bytes.Buffer
+	previous := gin.DefaultWriter
+	gin.DefaultWriter = &buf
+	defer func() { gin.DefaultWriter = previous }()
+
+	router := newRouter()
+	for _, path := range []string{"/metrics", "/health", "/"} {
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	}
+
+	output := buf.String()
+	if strings.Contains(output, "/metrics") || strings.Contains(output, "/health") {
+		t.Errorf("Expected probe paths to be skipped in the access log, got %q", output)
+	}
+	if !strings.Contains(output, `"/"`) {
+		t.Errorf("Expected the root request in the access log, got %q", output)
+	}
+}

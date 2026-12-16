@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -15,26 +16,103 @@ type Config struct {
 	TautulliTimeout         time.Duration
 	TautulliVerifySSL       bool
 	TautulliRefreshInterval time.Duration
-	ListenHost              string
-	ListenPort              int
-	LogLevel                string
-	Version                 string
+	// HiddenSessionLabels lists tautulli_session_bandwidth_kbps labels whose
+	// value is blanked (e.g. ip_address, title) for privacy or cardinality.
+	HiddenSessionLabels []string
+	ListenHost          string
+	ListenPort          int
+	LogLevel            string
+	Version             string
+	// Warnings lists invalid environment values that were replaced by their
+	// default. They are returned rather than logged because the logger is
+	// configured from this very config.
+	Warnings []string
 }
 
 // LoadConfig loads configuration from environment variables
 func LoadConfig(version string) Config {
+	l := &loader{}
 	return Config{
 		TautulliURL:             getEnv("TAUTULLI_URL", "http://127.0.0.1:8181"),
 		TautulliAPIKey:          getEnv("TAUTULLI_APIKEY", ""),
 		TautulliBasePath:        getEnv("TAUTULLI_BASE_PATH", ""),
-		TautulliTimeout:         time.Duration(getEnvAsInt("TAUTULLI_TIMEOUT", 5)) * time.Second,
-		TautulliVerifySSL:       getEnvAsBool("TAUTULLI_VERIFY_SSL", true),
-		TautulliRefreshInterval: time.Duration(getEnvAsInt("TAUTULLI_REFRESH_INTERVAL", 30)) * time.Second,
+		TautulliTimeout:         l.duration("TAUTULLI_TIMEOUT", 5*time.Second),
+		TautulliVerifySSL:       l.boolean("TAUTULLI_VERIFY_SSL", true),
+		TautulliRefreshInterval: l.duration("TAUTULLI_REFRESH_INTERVAL", 30*time.Second),
+		HiddenSessionLabels:     getEnvAsList("TAUTULLI_HIDE_SESSION_LABELS"),
 		ListenHost:              getEnv("LISTEN_HOST", "0.0.0.0"),
-		ListenPort:              getEnvAsInt("LISTEN_PORT", 9105),
+		ListenPort:              l.port("LISTEN_PORT", 9105),
 		LogLevel:                getEnv("LOG_LEVEL", "info"),
 		Version:                 version,
+		Warnings:                l.warnings,
 	}
+}
+
+// loader parses typed environment values and records the invalid ones.
+type loader struct {
+	warnings []string
+}
+
+func (l *loader) warn(key, value string, defaultValue any, expected string) {
+	l.warnings = append(l.warnings,
+		fmt.Sprintf("invalid %s=%q (expected %s), using default %v", key, value, expected, defaultValue))
+}
+
+// duration accepts a number of seconds ("5") or a Go duration ("5s", "1m30s").
+// Zero, negative or unparsable values fall back to the default.
+func (l *loader) duration(key string, defaultValue time.Duration) time.Duration {
+	raw := strings.TrimSpace(getEnv(key, ""))
+	if raw == "" {
+		return defaultValue
+	}
+
+	var d time.Duration
+	if seconds, err := strconv.Atoi(raw); err == nil {
+		d = time.Duration(seconds) * time.Second
+	} else if parsed, err := time.ParseDuration(raw); err == nil {
+		d = parsed
+	} else {
+		l.warn(key, raw, defaultValue, `seconds or a duration such as "5s"`)
+		return defaultValue
+	}
+
+	if d <= 0 {
+		l.warn(key, raw, defaultValue, "a positive duration")
+		return defaultValue
+	}
+	return d
+}
+
+// boolean accepts true/false, 1/0, yes/no and on/off (any case). Anything else
+// falls back to the default, so a typo never silently disables a safe default
+// such as TLS verification.
+func (l *loader) boolean(key string, defaultValue bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(getEnv(key, "")))
+	switch raw {
+	case "":
+		return defaultValue
+	case "true", "1", "yes", "on":
+		return true
+	case "false", "0", "no", "off":
+		return false
+	default:
+		l.warn(key, raw, defaultValue, "true or false")
+		return defaultValue
+	}
+}
+
+// port accepts an integer between 1 and 65535.
+func (l *loader) port(key string, defaultValue int) int {
+	raw := strings.TrimSpace(getEnv(key, ""))
+	if raw == "" {
+		return defaultValue
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 || value > 65535 {
+		l.warn(key, raw, defaultValue, "a port between 1 and 65535")
+		return defaultValue
+	}
+	return value
 }
 
 // Helper functions for environment variables
@@ -45,18 +123,14 @@ func getEnv(key, defaultValue string) string {
 	return defaultValue
 }
 
-func getEnvAsInt(key string, defaultValue int) int {
-	if valueStr := getEnv(key, ""); valueStr != "" {
-		if value, err := strconv.Atoi(valueStr); err == nil {
-			return value
+// getEnvAsList splits a comma-separated value, trimming spaces and dropping
+// empty items.
+func getEnvAsList(key string) []string {
+	var items []string
+	for _, item := range strings.Split(getEnv(key, ""), ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
 		}
 	}
-	return defaultValue
-}
-
-func getEnvAsBool(key string, defaultValue bool) bool {
-	if valueStr := strings.ToLower(getEnv(key, "")); valueStr != "" {
-		return valueStr == "true" || valueStr == "1"
-	}
-	return defaultValue
+	return items
 }

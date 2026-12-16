@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func testLoadConfigDefaults(t *testing.T) {
 	for _, key := range []string{
 		"TAUTULLI_URL", "TAUTULLI_APIKEY", "TAUTULLI_BASE_PATH",
 		"TAUTULLI_TIMEOUT", "TAUTULLI_VERIFY_SSL", "TAUTULLI_REFRESH_INTERVAL",
-		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL",
+		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL", "TAUTULLI_HIDE_SESSION_LABELS",
 	} {
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatalf("failed to unset %s: %v", key, err)
@@ -59,6 +60,12 @@ func testLoadConfigDefaults(t *testing.T) {
 	if cfg.Version != "test" {
 		t.Errorf("Expected version 'test', got %q", cfg.Version)
 	}
+	if len(cfg.HiddenSessionLabels) != 0 {
+		t.Errorf("Expected no hidden session labels, got %v", cfg.HiddenSessionLabels)
+	}
+	if len(cfg.Warnings) != 0 {
+		t.Errorf("Expected no warnings, got %v", cfg.Warnings)
+	}
 }
 
 func TestLoadConfigOverrides(t *testing.T) {
@@ -75,6 +82,7 @@ func testLoadConfigOverrides(t *testing.T) {
 	t.Setenv("LISTEN_HOST", "127.0.0.1")
 	t.Setenv("LISTEN_PORT", "19105")
 	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("TAUTULLI_HIDE_SESSION_LABELS", " ip_address, ,title ")
 
 	cfg := LoadConfig("test")
 
@@ -105,6 +113,12 @@ func testLoadConfigOverrides(t *testing.T) {
 	if cfg.LogLevel != "debug" {
 		t.Errorf("Expected debug log level, got %q", cfg.LogLevel)
 	}
+	if strings.Join(cfg.HiddenSessionLabels, ",") != "ip_address,title" {
+		t.Errorf("Expected hidden labels [ip_address title], got %v", cfg.HiddenSessionLabels)
+	}
+	if len(cfg.Warnings) != 0 {
+		t.Errorf("Expected no warnings, got %v", cfg.Warnings)
+	}
 }
 
 func TestLoadConfigInvalidNumbers(t *testing.T) {
@@ -123,13 +137,66 @@ func testLoadConfigInvalidNumbers(t *testing.T) {
 	if cfg.ListenPort != 9105 {
 		t.Errorf("Expected fallback port 9105, got %d", cfg.ListenPort)
 	}
+	if len(cfg.Warnings) != 2 {
+		t.Errorf("Expected 2 warnings, got %v", cfg.Warnings)
+	}
 }
 
-func TestGetEnvAsBool(t *testing.T) {
-	withAllure(t, testGetEnvAsBool)
+func TestLoadConfigDurations(t *testing.T) {
+	withAllure(t, testLoadConfigDurations)
 }
 
-func testGetEnvAsBool(t *testing.T) {
+func testLoadConfigDurations(t *testing.T) {
+	tests := []struct {
+		value    string
+		expected time.Duration
+		warns    bool
+	}{
+		{"10", 10 * time.Second, false},
+		{"5s", 5 * time.Second, false},
+		{"1m30s", 90 * time.Second, false},
+		{"500ms", 500 * time.Millisecond, false},
+		{"0", 5 * time.Second, true},
+		{"-3", 5 * time.Second, true},
+		{"-1s", 5 * time.Second, true},
+		{"soon", 5 * time.Second, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Setenv("TAUTULLI_TIMEOUT", tt.value)
+			cfg := LoadConfig("test")
+			if cfg.TautulliTimeout != tt.expected {
+				t.Errorf("TAUTULLI_TIMEOUT=%q: expected %v, got %v", tt.value, tt.expected, cfg.TautulliTimeout)
+			}
+			if got := len(cfg.Warnings) > 0; got != tt.warns {
+				t.Errorf("TAUTULLI_TIMEOUT=%q: expected warning=%v, got %v", tt.value, tt.warns, cfg.Warnings)
+			}
+		})
+	}
+}
+
+func TestLoadConfigInvalidPort(t *testing.T) {
+	withAllure(t, testLoadConfigInvalidPort)
+}
+
+func testLoadConfigInvalidPort(t *testing.T) {
+	for _, value := range []string{"0", "70000", "-1"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("LISTEN_PORT", value)
+			cfg := LoadConfig("test")
+			if cfg.ListenPort != 9105 || len(cfg.Warnings) != 1 {
+				t.Errorf("LISTEN_PORT=%q: expected fallback 9105 with a warning, got %d %v", value, cfg.ListenPort, cfg.Warnings)
+			}
+		})
+	}
+}
+
+func TestLoaderBoolean(t *testing.T) {
+	withAllure(t, testLoaderBoolean)
+}
+
+func testLoaderBoolean(t *testing.T) {
 	tests := []struct {
 		name         string
 		value        string
@@ -139,8 +206,14 @@ func testGetEnvAsBool(t *testing.T) {
 		{"true", "true", false, true},
 		{"TRUE uppercase", "TRUE", false, true},
 		{"1", "1", false, true},
+		{"yes", "yes", false, true},
+		{"on", "On", false, true},
 		{"false", "false", true, false},
-		{"garbage is false", "maybe", true, false},
+		{"0", "0", true, false},
+		{"no", "no", true, false},
+		{"off", "OFF", true, false},
+		{"garbage keeps the default (true)", "maybe", true, true},
+		{"garbage keeps the default (false)", "maybe", false, false},
 		{"empty falls back to default", "", true, true},
 		{"empty false default", "", false, false},
 	}
@@ -148,8 +221,12 @@ func testGetEnvAsBool(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("TEST_BOOL", tt.value)
-			if got := getEnvAsBool("TEST_BOOL", tt.defaultValue); got != tt.expected {
+			l := &loader{}
+			if got := l.boolean("TEST_BOOL", tt.defaultValue); got != tt.expected {
 				t.Errorf("Expected %v, got %v", tt.expected, got)
+			}
+			if strings.HasPrefix(tt.name, "garbage") && len(l.warnings) != 1 {
+				t.Errorf("Expected a warning for %q, got %v", tt.value, l.warnings)
 			}
 		})
 	}

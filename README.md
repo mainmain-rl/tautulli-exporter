@@ -34,14 +34,17 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 
 ## Configuration
 
-All configuration is via environment variables. See [`.env.example`](.env.example) for the full list:
+All configuration is via environment variables. See [`.env.example`](.env.example) for the full list. Invalid values fall back to the default and are logged as a warning at startup:
 
 | Variable | Default | Description |
 |---|---|---|
 | `TAUTULLI_URL` | `http://127.0.0.1:8181` | Base URL of your Tautulli instance |
 | `TAUTULLI_APIKEY` | — | **Required.** Tautulli API key (Settings → Web Interface) |
+| `TAUTULLI_BASE_PATH` | `""` | Base path if Tautulli is served under a custom HTTP root (e.g. `/tautulli`) |
+| `TAUTULLI_TIMEOUT` | `5` | Timeout for API calls: seconds (`5`) or a duration (`5s`, `1m`) |
 | `TAUTULLI_VERIFY_SSL` | `true` | Set to `false` for self-signed HTTPS |
-| `TAUTULLI_REFRESH_INTERVAL` | `30` | Background poll interval, in seconds (values are cached and served on `/metrics`) |
+| `TAUTULLI_REFRESH_INTERVAL` | `30` | Background poll interval, in seconds or as a duration (values are cached and served on `/metrics`) |
+| `TAUTULLI_HIDE_SESSION_LABELS` | `""` | Comma-separated labels of `tautulli_session_bandwidth_kbps` to blank, e.g. `ip_address,title` (privacy, fewer series) |
 | `LISTEN_PORT` | `9105` | Port the exporter listens on |
 | `LISTEN_HOST` | `0.0.0.0` | Host the exporter binds to |
 | `LOG_LEVEL` | `info` | Logging level (debug, info, warn, error) |

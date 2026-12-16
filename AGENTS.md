@@ -88,23 +88,24 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 | `tautulli_bandwidth_wan_kbps` | gauge | Bandwidth used by WAN streams, in Kbps |
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
 | `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
-| `tautulli_session_bandwidth_kbps` | gauge_vec | Per-session bandwidth (10 label strings) |
+| `tautulli_session_bandwidth_kbps` | gauge_vec | Per-session bandwidth (11 labels; some can be blanked with `TAUTULLI_HIDE_SESSION_LABELS`) |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 
 ## Configuration
 
-All configuration is via environment variables. See [`.env.example`](.env.example) for the full list:
+All configuration is via environment variables. See [`.env.example`](.env.example) for the full list. Invalid values fall back to the default and are logged as a warning at startup.
 
 | Variable | Default | Required? | Description |
-|----------|---------|-----------|
+|----------|---------|-----------|-------------|
 | `TAUTULLI_URL` | `http://127.0.0.1:8181` | No | Base URL of your Tautulli instance |
 | `TAUTULLI_APIKEY` | — | **Yes** | Tautulli API key (Settings → Web Interface) |
 | `TAUTULLI_BASE_PATH` | `""` | No | Base path if Tautulli is behind a custom HTTP_ROOT |
-| `TAUTULLI_TIMEOUT` | `5s` | No | Timeout in seconds for API calls |
-| `TAUTULLI_VERIFY_SSL` | `true` | No | false for self-signed HTTPS |
-| `TAUTULLI_REFRESH_INTERVAL` | `30` | No | Background poll interval, in seconds |
+| `TAUTULLI_TIMEOUT` | `5` | No | Timeout for API calls: seconds (`5`) or a Go duration (`5s`, `1m`) |
+| `TAUTULLI_VERIFY_SSL` | `true` | No | `false` for self-signed HTTPS (accepts true/false, 1/0, yes/no, on/off) |
+| `TAUTULLI_REFRESH_INTERVAL` | `30` | No | Background poll interval: seconds or a Go duration |
+| `TAUTULLI_HIDE_SESSION_LABELS` | `""` | No | Comma-separated session labels to blank, e.g. `ip_address,title` (privacy / cardinality) |
 | `LISTEN_HOST` | `0.0.0.0` | No | Host the exporter binds to |
-| `LISTEN_PORT` | 9105 | No | Port the exporter listens on |
+| `LISTEN_PORT` | `9105` | No | Port the exporter listens on |
 | `LOG_LEVEL` | `info` | No | debug, info, warn, error |
 
 ## Key Functions & Callers
@@ -118,8 +119,8 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - Returns `*TautulliActivity` or error
 - **Caller:** `metrics.RefreshMetrics()`
 
-### `metrics.RefreshMetrics(client)`
-- Calls `client.GetActivity()`
+### `metrics.RefreshMetrics(ctx, client)`
+- Calls `client.GetActivity(ctx)`; a cancelled `ctx` (shutdown) aborts the request without counting a scrape error
 - Updates all Prometheus gauges
 - Resets session bandwidth gauge vector before updating
 - **Caller:** `metrics.StartAutoRefresh()` (background loop)
@@ -148,6 +149,8 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 ### Metrics tests (`internal/metrics/*_test.go`)
 - `TestRefreshMetricsSuccess` / `TestRefreshMetricsFailure`: full refresh against a mock Tautulli server
 - `TestStartAutoRefresh`: background loop polls and stops on context cancellation
+- `TestRefreshMetricsCancelledContext`: a cancelled scrape leaves `tautulli_up` and the error counter alone
+- `TestSetHiddenSessionLabels`: blanking of privacy/cardinality labels
 - `TestAsFloat64`: type conversion (nil, int, float64, string)
 - `TestAsInt`: type conversion
 - `TestNormalizeTranscodeDecision`: maps Tautulli strings to stable labels
