@@ -274,6 +274,10 @@ export TAUTULLI_APIKEY="your_api_key"
 
 Both image workflows call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance). `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
 
+### Dependency updates
+
+[Dependabot](.github/dependabot.yml) opens weekly PRs for Go modules, GitHub Actions (SHA pins included) and the Dockerfile base images. Minor/patch updates are grouped per ecosystem; major updates come one per PR. Tools pinned in `mise.toml` (Go, golangci-lint, gofumpt, pre-commit) are not covered and are bumped by hand.
+
 ## Dev Releases (Preview Images)
 
 **To build a dev Docker image, the branch name must begin with `dev`** (`dev-*` or `dev/*` — enforced by the `build_and_push_dev` workflow trigger `branches: [dev-*,dev/*]`). The workflow publishes an image tagged with the branch name to GHCR on every push, e.g. branch `dev-my-fix` → `ghcr.io/mainmain-rl/tautulli-exporter:dev-my-fix`.
