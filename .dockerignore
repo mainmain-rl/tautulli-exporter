@@ -1,0 +1,13 @@
+# Only go.mod, go.sum, cmd/ and internal/ are needed to build the image.
+.git
+.github
+.env
+.env.*
+*.md
+images/
+grafana-dashboard.json
+allure-results/
+allure-report/
+coverage.*
+*.out
+tautulli-exporter

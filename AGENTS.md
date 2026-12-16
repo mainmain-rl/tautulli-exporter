@@ -254,7 +254,7 @@ Import it into Grafana to visualize the metrics.
 
 ```bash
 # Build the Go application
-go build -o tautulli-exporter .
+go build -o tautulli-exporter ./cmd/tautulli-exporter
 
 # Run with environment variables
 export TAUTULLI_APIKEY="your_api_key"

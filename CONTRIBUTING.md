@@ -19,7 +19,7 @@ Thanks for contributing to tautulli-exporter! This is a community repo — issue
    ```
 
 4. If you add or change a metric, env var, or behavior, update `AGENTS.md` and `README.md` too.
-5. Open a pull request against `main` using [the PR template](PR_TEMPLATE.md).
+5. Open a pull request against `main` using [the PR template](.github/pull_request_template.md) (GitHub pre-fills it).
 
 ## Where things live
 
@@ -27,7 +27,7 @@ Thanks for contributing to tautulli-exporter! This is a community repo — issue
 |-------|------|
 | Code structure & AI agent guidance | `AGENTS.md` |
 | Build & run instructions | `README.md` |
-| Pull request template | `PR_TEMPLATE.md` |
+| Pull request template | `.github/pull_request_template.md` |
 | Pre-commit hooks | `.pre-commit-config.yaml` |
 
 ## Dev releases (preview Docker images)

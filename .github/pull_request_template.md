@@ -38,4 +38,4 @@ How was this tested?
 **Low / Medium / High** — brief justification.
 
 ---
-For agent-guided changes, see [`AGENTS.md`](AGENTS.md) for code structure and conventions.
+For agent-guided changes, see [`AGENTS.md`](../AGENTS.md) for code structure and conventions.
