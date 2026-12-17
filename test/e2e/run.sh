@@ -64,11 +64,11 @@ if [[ -n "$EXPECTED_VERSION" ]]; then
   fi
 fi
 
-# Wait for a successful scrape of the fake Tautulli
+# Wait for a successful scrape of the fake Tautulli (activity and libraries)
 metrics=""
 for _ in $(seq 1 30); do
   metrics="$(curl -fsS "http://127.0.0.1:${EXPORTER_PORT}/metrics")"
-  if grep -qx 'tautulli_up 1' <<<"$metrics"; then break; fi
+  if grep -qx 'tautulli_up 1' <<<"$metrics" && grep -q '^tautulli_library_items{' <<<"$metrics"; then break; fi
   sleep 1
 done
 
@@ -87,7 +87,15 @@ expect_line 'tautulli_stream_count_direct_stream 1'
 expect_line 'tautulli_bandwidth_total_kbps 12000'
 expect_line 'tautulli_bandwidth_lan_kbps 2000'
 expect_line 'tautulli_bandwidth_wan_kbps 10000'
-expect_line 'tautulli_scrape_errors_total 0'
+expect_line 'tautulli_scrape_errors_total{cmd="get_activity"} 0'
+expect_line 'tautulli_scrape_errors_total{cmd="server_status"} 0'
+expect_line 'tautulli_scrape_errors_total{cmd="get_libraries"} 0'
+expect_line 'tautulli_plex_server_up 1'
+expect_line 'tautulli_library_items{library="Movies",section_id="1",section_type="movie"} 1234'
+expect_line 'tautulli_library_items{library="TV Shows",section_id="2",section_type="show"} 62'
+expect_line 'tautulli_library_parent_items{library="TV Shows",section_id="2",section_type="show"} 240'
+expect_line 'tautulli_library_child_items{library="TV Shows",section_id="2",section_type="show"} 3745'
+if grep -q '^tautulli_library_parent_items{library="Movies"' <<<"$metrics"; then fail "a movie library has no parent items"; else pass "no parent items for a movie library"; fi
 expect_match '^tautulli_scrape_duration_seconds_count [1-9]' 'scrape duration histogram observed'
 expect_match '^tautulli_last_scrape_timestamp_seconds [0-9.e+]+$' 'last scrape timestamp set'
 expect_match '^tautulli_last_success_timestamp_seconds [1-9][0-9.e+]+$' 'last success timestamp set'

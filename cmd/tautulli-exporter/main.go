@@ -378,11 +378,13 @@ func main() {
 
 	// Background refresh loop keeps the Prometheus registry up to date
 	go metrics.StartAutoRefresh(ctx, tautulliClient, cfg.TautulliRefreshInterval)
+	go metrics.StartLibraryRefresh(ctx, tautulliClient, cfg.TautulliLibraryRefreshInterval)
 
 	logger.Info("Thanks to use Tautulli Exporter!", "repository", "https://github.com/mainmain-rl/tautulli-exporter")
 	logger.Info("Starting tautulli-exporter", "version", cfg.Version)
 	logger.Info("Tautulli instance target", "url", cfg.TautulliURL)
-	logger.Info("Tautulli refresh interval", "interval", cfg.TautulliRefreshInterval.String())
+	logger.Info("Tautulli refresh interval", "interval", cfg.TautulliRefreshInterval.String(),
+		"library_interval", cfg.TautulliLibraryRefreshInterval.String())
 	if len(hiddenLabels) > 0 {
 		logger.Info("Hidden session labels", "labels", hiddenLabels)
 	}

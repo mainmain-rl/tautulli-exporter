@@ -18,8 +18,8 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 ![Logo](images/tautulli_exporter_logo.png)
 
 **What it does:**
-1. Calls Tautulli's `/api/v2?cmd=get_activity` API periodically in the background (default every 30s)
-2. Scrapes streaming session data (count, bandwidth by type) into the Prometheus registry
+1. Calls Tautulli's `/api/v2?cmd=get_activity` (and `cmd=server_status`) API periodically in the background (default every 30s), and `cmd=get_libraries` on a slower loop (default every 10m)
+2. Scrapes streaming session data (count, bandwidth by type), the Plex server status and library item counts into the Prometheus registry
 3. Exposes everything as Prometheus metrics on `/metrics` (serves the latest cached values; never calls Tautulli itself)
 
 **Expected load:** Single instance, one Tautulli server. Not multi-tenant or high-concurrency.
@@ -83,7 +83,11 @@ main(): ctx cancelled on SIGINT/SIGTERM
 }
 ```
 
-**Error handling:** If `result != "success"`, return error with the API message.
+**Other commands** (same envelope):
+- `cmd=server_status` → `data: {"connected": true}` (Tautulli's connection to Plex; a flag in memory, cheap).
+- `cmd=get_libraries` → `data: [{"section_id": "2", "section_name": "TV Shows", "section_type": "show", "count": "62", "parent_count": "240", "child_count": "3745"}, …]`. Counts are strings; `parent_count`/`child_count` only exist for `show`, `artist` and `photo`. Tautulli queries Plex for every library, hence the slower loop.
+
+**Error handling:** If `result != "success"`, return error with the API message. Tautulli answers API errors with HTTP 400 and the same envelope: the client reports the message with the status (`client.call`).
 
 ## Metrics
 
@@ -99,12 +103,16 @@ main(): ctx cancelled on SIGINT/SIGTERM
 | `tautulli_bandwidth_lan_kbps` | gauge | Bandwidth used by LAN streams, in Kbps |
 | `tautulli_bandwidth_wan_kbps` | gauge | Bandwidth used by WAN streams, in Kbps |
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
-| `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
+| `tautulli_scrape_errors_total` | counter | Failed calls to the Tautulli API, by `cmd` (`get_activity`, `server_status`, `get_libraries`) |
 | `tautulli_session_bandwidth_kbps` | gauge_vec | Per-session bandwidth (11 labels; some can be blanked with `TAUTULLI_HIDE_SESSION_LABELS`) |
 | `tautulli_user_stream_count` | gauge_vec | Active streams per `user`; not exported when `user` is hidden |
 | `tautulli_user_bandwidth_kbps` | gauge_vec | Bandwidth per `user`, in Kbps; not exported when `user` is hidden |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 | `tautulli_last_success_timestamp_seconds` | gauge | Unix timestamp of the last successful scrape (0 until the first one) |
+| `tautulli_plex_server_up` | gauge | 1 if Tautulli is connected to the Plex Media Server (`server_status`, polled with `get_activity`), 0 otherwise |
+| `tautulli_library_items` | gauge | Items per Plex library; labels `section_id`, `library`, `section_type` (`get_libraries`, every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`) |
+| `tautulli_library_parent_items` | gauge | Seasons (show), albums (artist) or photos (photo) per library; same labels, only for those types |
+| `tautulli_library_child_items` | gauge | Episodes (show), tracks (artist) or videos (photo) per library; same labels, only for those types |
 
 ## Configuration
 
@@ -119,6 +127,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_VERIFY_SSL` | `true` | No | `false` for self-signed HTTPS (accepts true/false, 1/0, yes/no, on/off) |
 | `TAUTULLI_CA_FILE` | `""` | No | PEM CA file trusted for Tautulli's HTTPS on top of the system pool; the exporter exits if it is unreadable. Ignored when `TAUTULLI_VERIFY_SSL=false` |
 | `TAUTULLI_REFRESH_INTERVAL` | `30` | No | Background poll interval: seconds or a Go duration |
+| `TAUTULLI_LIBRARY_REFRESH_INTERVAL` | `10m` | No | Poll interval of `get_libraries` (library item counts): seconds or a Go duration |
 | `TAUTULLI_HIDE_SESSION_LABELS` | `""` | No | Comma-separated session labels to blank, e.g. `ip_address,title` (privacy / cardinality) |
 | `LISTEN_HOST` | `0.0.0.0` | No | Host the exporter binds to |
 | `LISTEN_PORT` | `9105` | No | Port the exporter listens on |
@@ -131,10 +140,10 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - Creates HTTP client with custom transport (no keep-alives)
 - **Caller:** `main()` constructs config, then client
 
-### `client.GetActivity(ctx)`
-- Makes authenticated GET request to Tautulli API
-- Returns `*TautulliActivity` or error
-- **Caller:** `metrics.RefreshMetrics()`
+### `client.GetActivity(ctx)` / `GetServerStatus(ctx)` / `GetLibraries(ctx)`
+- Authenticated GET on the Tautulli API through `client.call(ctx, cmd, out)` (envelope, errors, API key redaction)
+- Return `*TautulliActivity`, `*ServerStatus`, `[]Library`, or an error
+- **Callers:** `metrics.RefreshMetrics()`, `metrics.refreshServerStatus()`, `metrics.RefreshLibraryMetrics()`
 
 ### `metrics.RefreshMetrics(ctx, client)`
 - Calls `client.GetActivity(ctx)`; a cancelled `ctx` (shutdown) aborts the request without counting a scrape error
@@ -144,8 +153,13 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - **Caller:** `metrics.StartAutoRefresh()` (background loop)
 
 ### `metrics.StartAutoRefresh(ctx, client, interval)`
-- Runs `RefreshMetrics` immediately, then every `interval`
+- Runs `RefreshMetrics` then `refreshServerStatus` (`tautulli_plex_server_up`) immediately, then every `interval`
 - Stops when `ctx` is cancelled (wired to SIGINT/SIGTERM in `main()`)
+- **Caller:** `main()` in a goroutine
+
+### `metrics.StartLibraryRefresh(ctx, client, interval)`
+- Runs `RefreshLibraryMetrics` (`get_libraries` → `tautulli_library_*`) immediately, then every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`
+- A failure (here or in `server_status`) keeps the previous values and increments `tautulli_scrape_errors_total{cmd=…}`; it never changes `tautulli_up` or `/ready`, which follow `get_activity` only
 - **Caller:** `main()` in a goroutine
 
 ### `main()`
@@ -164,16 +178,16 @@ Run everything with `go test -race ./...` (CI also collects coverage). Unit test
 
 | Package | What the tests cover |
 |---------|----------------------|
-| `internal/client` | Config passthrough; `GetActivity` against `httptest` servers: success, `"result": "error"`, timeout; API key escaped in the URL and redacted from errors |
+| `internal/client` | Config passthrough; `GetActivity`, `GetLibraries`, `GetServerStatus` against `httptest` servers: success, `"result": "error"`, HTTP 400 with the API message, timeout; API key escaped in the URL and redacted from errors |
 | `internal/config` | Defaults, overrides, invalid values falling back to the default with a warning (numbers, durations, ports, booleans) |
-| `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels; scrape status and readiness |
+| `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels; scrape status and readiness; library and Plex server metrics (`library_test.go`: values, failures keep values and leave `tautulli_up`, loop) |
 | `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, `healthcheck` subcommand (URL, exit codes, timeout), routes (`/`, `/health`, `/ready`, `/metrics`, 404), `/ready` (fresh success → 200; failure, stale success, no scrape yet → 503), probes skipped in the access log |
 
 Name new tests after the behaviour they check and keep them next to the code (`*_test.go` in the same package).
 
 ### End-to-end test (`test/e2e/`)
 
-`test/e2e/run.sh <image> [platform] [expected-version]` starts `fake_tautulli.py` (3 fixed sessions, API key `e2e-secret-key`) and the exporter image (host network), then checks:
+`test/e2e/run.sh <image> [platform] [expected-version]` starts `fake_tautulli.py` (3 fixed sessions, 2 libraries, Plex connected, API key `e2e-secret-key`) and the exporter image (host network), then checks:
 - `/health`, `/` and `/metrics`;
 - every metric value derived from the fixture;
 - the Docker health status turns `healthy` (image `HEALTHCHECK`, run every 2s);
@@ -351,6 +365,8 @@ internal/config/config.go             # Environment-based config loading
 internal/config/config_test.go        # Config tests
 internal/metrics/metrics.go           # Prometheus metrics + refresh logic
 internal/metrics/metrics_test.go      # Metric helper tests
+internal/metrics/library.go           # Library + Plex server metrics (get_libraries, server_status)
+internal/metrics/library_test.go      # Library + Plex server metric tests
 grafana-dashboard.json                # Grafana dashboard (optional)
 .env.example                          # Environment variable template
 .github/workflows/pre-commit.yaml     # Pre-commit hooks (lint, test, format)
@@ -371,7 +387,7 @@ examples/docker-compose/                   # Exporter-only Compose example (READ
 
 - **New metric:** Add definition in `metrics.go`, register in `init()`, update `RefreshMetrics`.
 - **New API endpoint:** Add a route in `newRouter()` (`http.ServeMux` pattern such as `"GET /path"`).
-- **New scrape command:** Modify `client.GetActivity` URL params, parse new response fields.
+- **New scrape command:** Add a `client.GetXxx` method on top of `client.call(ctx, cmd, &out)`, a refresh function in `internal/metrics` that counts its failures in `tautulli_scrape_errors_total{cmd}` without touching `tautulli_up`, and answer the command in `test/e2e/fake_tautulli.py`.
 
 ## How to Debug
 

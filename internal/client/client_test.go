@@ -331,3 +331,112 @@ func testLoadCAPoolErrors(t *testing.T) {
 		t.Errorf("expected a 'no PEM certificate' error, got %v", err)
 	}
 }
+
+// newCommandServer returns a mock Tautulli answering each cmd with the given
+// status and JSON body, and 404 for an unknown cmd.
+func newCommandServer(t *testing.T, answers map[string]struct {
+	status int
+	body   string
+},
+) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer, ok := answers[r.URL.Query().Get("cmd")]
+		if !ok || r.URL.Path != "/api/v2" || r.URL.Query().Get("apikey") != "test-key" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(answer.status)
+		_, _ = w.Write([]byte(answer.body))
+	}))
+}
+
+func testClient(url string) *TautulliClient {
+	return NewTautulliClient(Config{TautulliURL: url, TautulliAPIKey: "test-key", TautulliTimeout: 5 * time.Second})
+}
+
+func TestGetLibraries(t *testing.T) {
+	withAllure(t, testGetLibraries)
+}
+
+func testGetLibraries(t *testing.T) {
+	server := newCommandServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		CmdGetLibraries: {http.StatusOK, `{"response": {"result": "success", "message": null, "data": [
+			{"section_id": "1", "section_name": "Movies", "section_type": "movie", "count": "1234", "is_active": 1},
+			{"section_id": 2, "section_name": "TV Shows", "section_type": "show", "count": "62", "parent_count": "240", "child_count": 3745}
+		]}}`},
+	})
+	defer server.Close()
+
+	libraries, err := testClient(server.URL).GetLibraries(context.Background())
+	if err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if len(libraries) != 2 {
+		t.Fatalf("expected 2 libraries, got %d", len(libraries))
+	}
+	if libraries[0].SectionName != "Movies" || libraries[0].Count != "1234" || libraries[0].ParentCount != nil {
+		t.Errorf("unexpected movie library: %+v", libraries[0])
+	}
+	if libraries[1].SectionType != "show" || libraries[1].ParentCount != "240" || libraries[1].ChildCount != float64(3745) {
+		t.Errorf("unexpected show library: %+v", libraries[1])
+	}
+}
+
+func TestGetServerStatus(t *testing.T) {
+	withAllure(t, testGetServerStatus)
+}
+
+func testGetServerStatus(t *testing.T) {
+	for _, connected := range []bool{true, false} {
+		body, err := json.Marshal(map[string]any{"response": map[string]any{
+			"result": "success", "message": nil, "data": map[string]any{"connected": connected},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := newCommandServer(t, map[string]struct {
+			status int
+			body   string
+		}{CmdServerStatus: {http.StatusOK, string(body)}})
+
+		status, err := testClient(server.URL).GetServerStatus(context.Background())
+		server.Close()
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if status.Connected != connected {
+			t.Errorf("expected connected=%v, got %v", connected, status.Connected)
+		}
+	}
+}
+
+func TestAPIErrorStatusReportsMessage(t *testing.T) {
+	withAllure(t, testAPIErrorStatusReportsMessage)
+}
+
+func testAPIErrorStatusReportsMessage(t *testing.T) {
+	// Tautulli answers API errors with a 400 and the JSON envelope
+	server := newCommandServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		CmdGetLibraries: {http.StatusBadRequest, `{"response": {"result": "error", "message": "Unable to retrieve data", "data": null}}`},
+		CmdServerStatus: {http.StatusBadGateway, `<html>Bad Gateway</html>`},
+	})
+	defer server.Close()
+	c := testClient(server.URL)
+
+	_, err := c.GetLibraries(context.Background())
+	if err == nil || err.Error() != "tautulli API error (status 400): Unable to retrieve data" {
+		t.Errorf("expected the API message with the status, got %v", err)
+	}
+	_, err = c.GetServerStatus(context.Background())
+	if err == nil || err.Error() != "unexpected status code: 502" {
+		t.Errorf("expected the bare status code for a non-JSON body, got %v", err)
+	}
+}

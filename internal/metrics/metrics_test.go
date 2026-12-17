@@ -411,7 +411,7 @@ func testRefreshMetricsCancelledContext(t *testing.T) {
 
 	// Start from a successful scrape
 	RefreshMetrics(context.Background(), c)
-	errorsBefore := testutil.ToFloat64(scrapeErrorsTotal)
+	errorsBefore := testutil.ToFloat64(scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -420,7 +420,7 @@ func testRefreshMetricsCancelledContext(t *testing.T) {
 	if got := testutil.ToFloat64(up); got != 1 {
 		t.Errorf("A cancelled scrape should not flip tautulli_up to 0, got %v", got)
 	}
-	if got := testutil.ToFloat64(scrapeErrorsTotal); got != errorsBefore {
+	if got := testutil.ToFloat64(scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity)); got != errorsBefore {
 		t.Errorf("A cancelled scrape should not count as an error (%v -> %v)", errorsBefore, got)
 	}
 }
