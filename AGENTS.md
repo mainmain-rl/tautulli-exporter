@@ -43,7 +43,7 @@ main(): ctx cancelled on SIGINT/SIGTERM
    ▼
 ┌──────────────────────────────────┐  GET /metrics  ┌───────────────────┐
 │ Prometheus default registry      │◀───────────────│ Prometheus        │
-│  served by promhttp.Handler()    │  (Gin router)  │                   │
+│  served by promhttp.Handler()    │ (HTTP server)  │                   │
 └──────────────────────────────────┘                └───────────────────┘
 ```
 
@@ -56,7 +56,7 @@ main(): ctx cancelled on SIGINT/SIGTERM
 | `internal/client` | HTTP client to Tautulli API, parses activity JSON |
 | `internal/config` | Environment variables → `Config`, with defaults and warnings for invalid values |
 | `internal/metrics` | Prometheus metric definitions + refresh logic |
-| `cmd/tautulli-exporter` | Logger, HTTP server (Gin), graceful shutdown |
+| `cmd/tautulli-exporter` | Logger, HTTP server and routes, graceful shutdown |
 
 ## API Contract (Tautulli)
 
@@ -158,7 +158,7 @@ Run everything with `go test -race ./...` (CI also collects coverage). Unit test
 | `internal/client` | Config passthrough; `GetActivity` against `httptest` servers: success, `"result": "error"`, timeout; API key escaped in the URL and redacted from errors |
 | `internal/config` | Defaults, overrides, invalid values falling back to the default with a warning (numbers, durations, ports, booleans) |
 | `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels |
-| `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, Gin mode, routes (`/`, `/health`, `/metrics`, 404), probes skipped in the access log |
+| `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, routes (`/`, `/health`, `/metrics`, 404), probes skipped in the access log |
 
 Name new tests after the behaviour they check and keep them next to the code (`*_test.go` in the same package).
 
