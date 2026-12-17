@@ -17,6 +17,8 @@ type Config struct {
 	TautulliVerifySSL       bool
 	TautulliCAFile          string // PEM CAs trusted for Tautulli, on top of the system pool
 	TautulliRefreshInterval time.Duration
+	// TautulliLibraryRefreshInterval is the poll interval of get_libraries.
+	TautulliLibraryRefreshInterval time.Duration
 	// HiddenSessionLabels lists tautulli_session_bandwidth_kbps labels whose
 	// value is blanked (e.g. ip_address, title) for privacy or cardinality.
 	HiddenSessionLabels []string
@@ -35,20 +37,21 @@ type Config struct {
 func LoadConfig(version string) Config {
 	l := &loader{}
 	return Config{
-		TautulliURL:             getEnv("TAUTULLI_URL", "http://127.0.0.1:8181"),
-		TautulliAPIKey:          getEnv("TAUTULLI_APIKEY", ""),
-		TautulliBasePath:        getEnv("TAUTULLI_BASE_PATH", ""),
-		TautulliTimeout:         l.duration("TAUTULLI_TIMEOUT", 5*time.Second),
-		TautulliVerifySSL:       l.boolean("TAUTULLI_VERIFY_SSL", true),
-		TautulliCAFile:          strings.TrimSpace(getEnv("TAUTULLI_CA_FILE", "")),
-		TautulliRefreshInterval: l.duration("TAUTULLI_REFRESH_INTERVAL", 30*time.Second),
-		HiddenSessionLabels:     getEnvAsList("TAUTULLI_HIDE_SESSION_LABELS"),
-		ListenHost:              getEnv("LISTEN_HOST", "0.0.0.0"),
-		ListenPort:              l.port("LISTEN_PORT", 9105),
-		LogLevel:                getEnv("LOG_LEVEL", "info"),
-		LogFormat:               l.logFormat("LOG_FORMAT"),
-		Version:                 version,
-		Warnings:                l.warnings,
+		TautulliURL:                    getEnv("TAUTULLI_URL", "http://127.0.0.1:8181"),
+		TautulliAPIKey:                 getEnv("TAUTULLI_APIKEY", ""),
+		TautulliBasePath:               getEnv("TAUTULLI_BASE_PATH", ""),
+		TautulliTimeout:                l.duration("TAUTULLI_TIMEOUT", 5*time.Second),
+		TautulliVerifySSL:              l.boolean("TAUTULLI_VERIFY_SSL", true),
+		TautulliCAFile:                 strings.TrimSpace(getEnv("TAUTULLI_CA_FILE", "")),
+		TautulliRefreshInterval:        l.duration("TAUTULLI_REFRESH_INTERVAL", 30*time.Second),
+		TautulliLibraryRefreshInterval: l.duration("TAUTULLI_LIBRARY_REFRESH_INTERVAL", 10*time.Minute),
+		HiddenSessionLabels:            getEnvAsList("TAUTULLI_HIDE_SESSION_LABELS"),
+		ListenHost:                     getEnv("LISTEN_HOST", "0.0.0.0"),
+		ListenPort:                     l.port("LISTEN_PORT", 9105),
+		LogLevel:                       getEnv("LOG_LEVEL", "info"),
+		LogFormat:                      l.logFormat("LOG_FORMAT"),
+		Version:                        version,
+		Warnings:                       l.warnings,
 	}
 }
 

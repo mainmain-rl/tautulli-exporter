@@ -98,44 +98,101 @@ type APIResponse struct {
 	} `json:"response"`
 }
 
+// Tautulli API commands called by the exporter.
+const (
+	CmdGetActivity  = "get_activity"
+	CmdGetLibraries = "get_libraries"
+	CmdServerStatus = "server_status"
+)
+
+// Library is one Plex library returned by get_libraries. Counts are strings
+// or numbers depending on the Tautulli version; ParentCount and ChildCount are
+// only set for some section types (show: seasons/episodes, artist:
+// albums/tracks, photo).
+type Library struct {
+	SectionID   interface{} `json:"section_id"`
+	SectionName string      `json:"section_name"`
+	SectionType string      `json:"section_type"`
+	Count       interface{} `json:"count"`
+	ParentCount interface{} `json:"parent_count"`
+	ChildCount  interface{} `json:"child_count"`
+}
+
+// ServerStatus is Tautulli's view of its connection to the Plex server
+// (server_status).
+type ServerStatus struct {
+	Connected bool `json:"connected"`
+}
+
 // GetActivity fetches current activity from Tautulli
 func (c *TautulliClient) GetActivity(ctx context.Context) (*TautulliActivity, error) {
+	var activity TautulliActivity
+	if err := c.call(ctx, CmdGetActivity, &activity); err != nil {
+		return nil, err
+	}
+	return &activity, nil
+}
+
+// GetLibraries fetches the Plex libraries and their item counts.
+func (c *TautulliClient) GetLibraries(ctx context.Context) ([]Library, error) {
+	var libraries []Library
+	if err := c.call(ctx, CmdGetLibraries, &libraries); err != nil {
+		return nil, err
+	}
+	return libraries, nil
+}
+
+// GetServerStatus reports whether Tautulli is connected to the Plex server.
+func (c *TautulliClient) GetServerStatus(ctx context.Context) (*ServerStatus, error) {
+	var status ServerStatus
+	if err := c.call(ctx, CmdServerStatus, &status); err != nil {
+		return nil, err
+	}
+	return &status, nil
+}
+
+// call runs an API command and decodes its data into out.
+func (c *TautulliClient) call(ctx context.Context, cmd string, out any) error {
 	query := url.Values{}
 	query.Set("apikey", c.config.TautulliAPIKey)
-	query.Set("cmd", "get_activity")
+	query.Set("cmd", cmd)
 	requestURL := fmt.Sprintf("%s%s/api/v2?%s",
 		c.config.TautulliURL, c.config.TautulliBasePath, query.Encode())
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", c.redactError(err))
+		return fmt.Errorf("failed to create request: %w", c.redactError(err))
 	}
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to make request: %w", c.redactError(err))
+		return fmt.Errorf("failed to make request: %w", c.redactError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
-	}
-
+	// Tautulli answers API errors with a 400 and the usual JSON envelope:
+	// decode it whatever the status, to report its message.
 	var apiResponse APIResponse
-	if err := json.NewDecoder(resp.Body).Decode(&apiResponse); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %w", err)
+	decodeErr := json.NewDecoder(resp.Body).Decode(&apiResponse)
+
+	if resp.StatusCode != http.StatusOK {
+		if decodeErr == nil && apiResponse.Response.Message != "" {
+			return fmt.Errorf("tautulli API error (status %d): %s", resp.StatusCode, apiResponse.Response.Message)
+		}
+		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+	}
+	if decodeErr != nil {
+		return fmt.Errorf("failed to decode response: %w", decodeErr)
 	}
 
 	if apiResponse.Response.Result != "success" {
-		return nil, fmt.Errorf("tautulli API error: %s", apiResponse.Response.Message)
+		return fmt.Errorf("tautulli API error: %s", apiResponse.Response.Message)
 	}
 
-	var activity TautulliActivity
-	if err := json.Unmarshal(apiResponse.Response.Data, &activity); err != nil {
-		return nil, fmt.Errorf("failed to decode activity data: %w", err)
+	if err := json.Unmarshal(apiResponse.Response.Data, out); err != nil {
+		return fmt.Errorf("failed to decode %s data: %w", cmd, err)
 	}
-
-	return &activity, nil
+	return nil
 }
 
 // redactError removes the API key from an error before it is returned to

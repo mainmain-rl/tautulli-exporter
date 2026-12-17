@@ -4,7 +4,7 @@
 
 [![Pre-commit Checks](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/pre-commit.yaml/badge.svg)](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/pre-commit.yaml)[![Tag release](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_tag.yaml/badge.svg)](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_tag.yaml)[![Dev release](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_dev.yaml/badge.svg)](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_dev.yaml)
 
-A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It calls Tautulli's `get_activity` API and exposes current Plex streaming activity (stream counts by type, bandwidth usage) as Prometheus metrics.
+A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It calls Tautulli's API and exposes current Plex streaming activity (stream counts by type, bandwidth usage, `get_activity`), the Plex server status (`server_status`) and library sizes (`get_libraries`) as Prometheus metrics.
 
 ## Features
 
@@ -29,12 +29,16 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 | `tautulli_bandwidth_lan_kbps` | gauge | Bandwidth used by LAN streams, in Kbps |
 | `tautulli_bandwidth_wan_kbps` | gauge | Bandwidth used by WAN streams, in Kbps |
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
-| `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
+| `tautulli_scrape_errors_total` | counter | Failed calls to the Tautulli API, by `cmd` (`get_activity`, `server_status`, `get_libraries`) |
 | `tautulli_session_bandwidth_kbps` | gauge | Bandwidth by session (one time series per active session) |
 | `tautulli_user_stream_count` | gauge | Active streams per user (`user` label); not exported when `user` is in `TAUTULLI_HIDE_SESSION_LABELS` |
 | `tautulli_user_bandwidth_kbps` | gauge | Bandwidth of all active streams of a user, in Kbps; same rule |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 | `tautulli_last_success_timestamp_seconds` | gauge | Unix timestamp of the last successful scrape (0 until the first one) |
+| `tautulli_plex_server_up` | gauge | 1 if Tautulli is connected to the Plex Media Server (`server_status`, polled with `get_activity`), 0 otherwise |
+| `tautulli_library_items` | gauge | Items per Plex library; labels `section_id`, `library`, `section_type` (`get_libraries`, every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`) |
+| `tautulli_library_parent_items` | gauge | Seasons (show), albums (artist) or photos (photo) per library; same labels, only for those types |
+| `tautulli_library_child_items` | gauge | Episodes (show), tracks (artist) or videos (photo) per library; same labels, only for those types |
 
 ## Configuration
 
@@ -49,6 +53,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_VERIFY_SSL` | `true` | Set to `false` for self-signed HTTPS |
 | `TAUTULLI_CA_FILE` | `""` | PEM file of CA certificates to trust for Tautulli's HTTPS, on top of the system ones (safer than `TAUTULLI_VERIFY_SSL=false`) |
 | `TAUTULLI_REFRESH_INTERVAL` | `30` | Background poll interval, in seconds or as a duration (values are cached and served on `/metrics`) |
+| `TAUTULLI_LIBRARY_REFRESH_INTERVAL` | `10m` | Poll interval of the library counts (`get_libraries`), seconds or a duration. A failure there never changes `tautulli_up` |
 | `TAUTULLI_HIDE_SESSION_LABELS` | `""` | Comma-separated labels of `tautulli_session_bandwidth_kbps` to blank, e.g. `ip_address,title` (privacy, fewer series) |
 | `LISTEN_PORT` | `9105` | Port the exporter listens on |
 | `LISTEN_HOST` | `0.0.0.0` | Host the exporter binds to |

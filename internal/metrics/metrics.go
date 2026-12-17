@@ -84,10 +84,10 @@ var (
 		Help: "Time spent querying the Tautulli API for a single scrape.",
 	})
 
-	scrapeErrorsTotal = prometheus.NewCounter(prometheus.CounterOpts{
+	scrapeErrorsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: MetricScrapeErrorsTotal,
-		Help: "Total number of failed scrapes of the Tautulli API.",
-	})
+		Help: "Total number of failed calls to the Tautulli API, by command (cmd: get_activity, server_status, get_libraries).",
+	}, []string{"cmd"})
 
 	lastScrapeTimestamp = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: MetricLastScrapeTimestamp,
@@ -167,6 +167,10 @@ func init() {
 	prometheus.MustRegister(lastSuccessTimestamp)
 	prometheus.MustRegister(userStreamCount)
 	prometheus.MustRegister(userBandwidthKbps)
+
+	// Export the error counters at 0 from the start
+	scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity)
+	scrapeErrorsTotal.WithLabelValues(client.CmdServerStatus)
 }
 
 // asFloat64 converts various types to float64 with a default
@@ -301,8 +305,9 @@ func sessionLabels(session client.Session) prometheus.Labels {
 }
 
 // StartAutoRefresh polls Tautulli in the background at the given interval and
-// keeps the Prometheus registry continuously up to date. It blocks until ctx is
-// cancelled, so callers should run it in a goroutine tied to the app lifecycle.
+// keeps the Prometheus registry continuously up to date: get_activity
+// (RefreshMetrics), then server_status. It blocks until ctx is cancelled, so
+// callers should run it in a goroutine tied to the app lifecycle.
 func StartAutoRefresh(ctx context.Context, c *client.TautulliClient, interval time.Duration) {
 	if interval <= 0 {
 		interval = DefaultRefreshInterval
@@ -313,6 +318,7 @@ func StartAutoRefresh(ctx context.Context, c *client.TautulliClient, interval ti
 
 	for {
 		RefreshMetrics(ctx, c)
+		refreshServerStatus(ctx, c)
 
 		select {
 		case <-ctx.Done():
@@ -326,14 +332,14 @@ func StartAutoRefresh(ctx context.Context, c *client.TautulliClient, interval ti
 // metrics in the registry. It is called by StartAutoRefresh, not by the HTTP
 // handler: /metrics always serves the latest cached values. Cancelling ctx
 // (e.g. on shutdown) aborts the in-flight request to Tautulli.
-func RefreshMetrics(ctx context.Context, client *client.TautulliClient) {
+func RefreshMetrics(ctx context.Context, c *client.TautulliClient) {
 	start := time.Now()
 	defer func() {
 		scrapeDurationSeconds.Observe(time.Since(start).Seconds())
 		lastScrapeTimestamp.Set(float64(time.Now().Unix()))
 	}()
 
-	activity, err := client.GetActivity(ctx)
+	activity, err := c.GetActivity(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			// Shutting down: not a Tautulli failure, keep the metrics as they are
@@ -342,7 +348,7 @@ func RefreshMetrics(ctx context.Context, client *client.TautulliClient) {
 		}
 		slog.Error("Failed to fetch activity from Tautulli", "error", err)
 		up.Set(0)
-		scrapeErrorsTotal.Inc()
+		scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity).Inc()
 		recordScrape(time.Now(), err)
 		return
 	}
