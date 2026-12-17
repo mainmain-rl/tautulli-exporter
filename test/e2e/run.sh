@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end test of a published (or locally built) exporter image.
 #
-# Starts a fake Tautulli, runs the image against it and checks /health and
-# /metrics. Used by the Release workflow on each release candidate, for every
+# Starts a fake Tautulli, runs the image against it and checks /health,
+# /ready and /metrics, then stops the fake Tautulli and checks that /ready
+# turns 503. Used by the Release workflow on each release candidate, for every
 # platform, before it can be promoted.
 #
 # Usage: test/e2e/run.sh <image> [platform] [expected-version]
@@ -88,6 +89,7 @@ expect_line 'tautulli_bandwidth_wan_kbps 10000'
 expect_line 'tautulli_scrape_errors_total 0'
 expect_match '^tautulli_scrape_duration_seconds_count [1-9]' 'scrape duration histogram observed'
 expect_match '^tautulli_last_scrape_timestamp_seconds [0-9.e+]+$' 'last scrape timestamp set'
+expect_match '^tautulli_last_success_timestamp_seconds [1-9][0-9.e+]+$' 'last success timestamp set'
 expect_match "^tautulli_exporter_build_info\\{.*version=\"${EXPECTED_VERSION:-[^\"]+}\".*\\} 1$" 'build_info exposes the version'
 
 sessions="$(grep -c '^tautulli_session_bandwidth_kbps{' <<<"$metrics" || true)"
@@ -100,6 +102,42 @@ expect_line 'tautulli_user_stream_count{user="bob"} 1'
 expect_line 'tautulli_user_stream_count{user="carol"} 1'
 expect_line 'tautulli_user_bandwidth_kbps{user="bob"} 2000.5'
 if grep -q 'ip_address="[^"]' <<<"$metrics"; then fail "ip_address should be blanked (TAUTULLI_HIDE_SESSION_LABELS)"; else pass "ip_address blanked"; fi
+
+# get_ready sets ready_code and ready_body from GET /ready
+get_ready() {
+  local response
+  response="$(curl -s -w '\n%{http_code}' "http://127.0.0.1:${EXPORTER_PORT}/ready" || true)"
+  ready_code="${response##*$'\n'}"
+  ready_body="${response%$'\n'*}"
+}
+
+# /ready: 200 while Tautulli answers...
+get_ready
+if [[ "$ready_code" == "200" && "$ready_body" == *'"status":"ready"'* ]]; then
+  pass "/ready answers 200: $ready_body"
+else
+  fail "/ready: expected 200, got ${ready_code}: $ready_body"
+fi
+
+# ...and 503 once it is gone (next scrape fails within one refresh interval)
+kill "$FAKE_PID" 2>/dev/null || true
+wait "$FAKE_PID" 2>/dev/null || true
+FAKE_PID=""
+for _ in $(seq 1 30); do
+  get_ready
+  if [[ "$ready_code" == "503" ]]; then break; fi
+  sleep 1
+done
+if [[ "$ready_code" == "503" && "$ready_body" == *'"status":"not_ready"'* ]]; then
+  pass "/ready answers 503 once Tautulli is down: $ready_body"
+else
+  fail "/ready: expected 503 once Tautulli is down, got ${ready_code}: $ready_body"
+fi
+if curl -fsS "http://127.0.0.1:${EXPORTER_PORT}/health" >/dev/null; then
+  pass "/health still answers 200 (liveness)"
+else
+  fail "/health should keep answering while Tautulli is down"
+fi
 
 logs="$(docker logs "$CONTAINER" 2>&1)"
 if grep -qF "$API_KEY" <<<"$logs"; then fail "the API key appears in the logs"; else pass "API key absent from the logs"; fi

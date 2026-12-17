@@ -29,6 +29,7 @@ const (
 	MetricScrapeErrorsTotal       = "tautulli_scrape_errors_total"
 	MetricSessionBandwidthKbps    = "tautulli_session_bandwidth_kbps"
 	MetricLastScrapeTimestamp     = "tautulli_last_scrape_timestamp_seconds"
+	MetricLastSuccessTimestamp    = "tautulli_last_success_timestamp_seconds"
 	MetricUserStreamCount         = "tautulli_user_stream_count"
 	MetricUserBandwidthKbps       = "tautulli_user_bandwidth_kbps"
 )
@@ -91,6 +92,11 @@ var (
 	lastScrapeTimestamp = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: MetricLastScrapeTimestamp,
 		Help: "Unix timestamp of the last attempt to scrape the Tautulli API (success or failure).",
+	})
+
+	lastSuccessTimestamp = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: MetricLastSuccessTimestamp,
+		Help: "Unix timestamp of the last successful scrape of the Tautulli API (0 until the first success).",
 	})
 
 	sessionBandwidthKbps = prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -158,6 +164,7 @@ func init() {
 	prometheus.MustRegister(scrapeErrorsTotal)
 	prometheus.MustRegister(sessionBandwidthKbps)
 	prometheus.MustRegister(lastScrapeTimestamp)
+	prometheus.MustRegister(lastSuccessTimestamp)
 	prometheus.MustRegister(userStreamCount)
 	prometheus.MustRegister(userBandwidthKbps)
 }
@@ -336,10 +343,12 @@ func RefreshMetrics(ctx context.Context, client *client.TautulliClient) {
 		slog.Error("Failed to fetch activity from Tautulli", "error", err)
 		up.Set(0)
 		scrapeErrorsTotal.Inc()
+		recordScrape(time.Now(), err)
 		return
 	}
 
 	up.Set(1)
+	recordScrape(time.Now(), nil)
 	slog.Debug("Tautulli scrape succeeded", "streams", asInt(activity.StreamCount, 0), "sessions", len(activity.Sessions))
 	streamCount.Set(float64(asInt(activity.StreamCount, 0)))
 	streamCountTranscode.Set(float64(asInt(activity.StreamCountTranscode, 0)))
@@ -380,4 +389,49 @@ func isSessionLabelHidden(name string) bool {
 	hiddenSessionLabelsMu.RLock()
 	defer hiddenSessionLabelsMu.RUnlock()
 	return hiddenSessionLabels[name]
+}
+
+// ScrapeStatus summarizes the latest scrapes of the Tautulli API, for the
+// /ready endpoint.
+type ScrapeStatus struct {
+	// LastScrape is the end of the last scrape attempt (zero before the first).
+	LastScrape time.Time
+	// LastSuccess is the end of the last successful scrape (zero before the first).
+	LastSuccess time.Time
+	// LastError is the error of the last scrape, empty when it succeeded. It
+	// never contains the API key (the client redacts it).
+	LastError string
+}
+
+// Ready reports whether the last scrape succeeded and is no older than maxAge
+// at now. It is false before the first scrape completes.
+func (s ScrapeStatus) Ready(now time.Time, maxAge time.Duration) bool {
+	return !s.LastSuccess.IsZero() && s.LastError == "" && now.Sub(s.LastSuccess) <= maxAge
+}
+
+var (
+	scrapeStatusMu sync.RWMutex
+	scrapeStatus   ScrapeStatus
+)
+
+// LastScrapeStatus returns the outcome of the latest scrapes.
+func LastScrapeStatus() ScrapeStatus {
+	scrapeStatusMu.RLock()
+	defer scrapeStatusMu.RUnlock()
+	return scrapeStatus
+}
+
+// recordScrape stores the outcome of a scrape that ended at now. Cancelled
+// scrapes (shutdown) are not recorded.
+func recordScrape(now time.Time, err error) {
+	scrapeStatusMu.Lock()
+	defer scrapeStatusMu.Unlock()
+	scrapeStatus.LastScrape = now
+	if err != nil {
+		scrapeStatus.LastError = err.Error()
+		return
+	}
+	scrapeStatus.LastError = ""
+	scrapeStatus.LastSuccess = now
+	lastSuccessTimestamp.Set(float64(now.Unix()))
 }
