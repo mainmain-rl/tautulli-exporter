@@ -1,11 +1,10 @@
-# Exporter + Prometheus + Grafana, pointed at an existing Tautulli.
+# tautulli-exporter, pointed at an existing Tautulli.
 #
 #   cp .env.example .env   # set TAUTULLI_URL and TAUTULLI_APIKEY
 #   docker compose up -d
 #
-# Grafana: http://localhost:3000 (admin / admin unless overridden in .env)
-# Prometheus: http://localhost:9090 · Exporter: http://localhost:9105/metrics
-name: tautulli-monitoring
+# Metrics: http://localhost:9105/metrics
+name: tautulli-exporter
 
 services:
   tautulli-exporter:
@@ -16,58 +15,12 @@ services:
       TAUTULLI_APIKEY: ${TAUTULLI_APIKEY:?set TAUTULLI_APIKEY in .env}
       TAUTULLI_BASE_PATH: ${TAUTULLI_BASE_PATH:-}
       TAUTULLI_VERIFY_SSL: ${TAUTULLI_VERIFY_SSL:-true}
+      TAUTULLI_REFRESH_INTERVAL: ${TAUTULLI_REFRESH_INTERVAL:-30}
       TAUTULLI_HIDE_SESSION_LABELS: ${TAUTULLI_HIDE_SESSION_LABELS:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
     extra_hosts:
       # lets TAUTULLI_URL=http://host.docker.internal:8181 reach a Tautulli on the Docker host, Linux included
       - host.docker.internal:host-gateway
     ports:
       - "${EXPORTER_PORT:-9105}:9105"
-
-  prometheus:
-    image: prom/prometheus:v3.8.0
-    restart: unless-stopped
-    command:
-      - --config.file=/etc/prometheus/prometheus.yml
-      - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-30d}
-    volumes:
-      - ./prometheus:/etc/prometheus:ro
-      - prometheus-data:/prometheus
-    ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
-    depends_on:
-      - tautulli-exporter
-
-  grafana:
-    image: grafana/grafana:12.3.0
-    restart: unless-stopped
-    environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
-    volumes:
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro # Prometheus datasource
-      - grafana-data:/var/lib/grafana
-    ports:
-      - "${GRAFANA_PORT:-3000}:3000"
-    depends_on:
-      - prometheus
-
-  # One-shot: loads grafana-dashboard.json (v2 schema, not file-provisionable) through
-  # Grafana's API and makes it the home dashboard. Exits once done.
-  grafana-dashboard:
-    image: curlimages/curl:8.17.0
-    restart: on-failure:3
-    entrypoint: ["/bin/sh", "/load-dashboard.sh"]
-    environment:
-      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
-    volumes:
-      - ./grafana/load-dashboard.sh:/load-dashboard.sh:ro
-      - ../../grafana-dashboard.json:/dashboard/grafana-dashboard.json:ro
-    depends_on:
-      - grafana
-
-volumes:
-  prometheus-data:
-  grafana-data:

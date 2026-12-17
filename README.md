@@ -63,9 +63,9 @@ docker run -p 9105:9105 \
   ghcr.io/mainmain-rl/tautulli-exporter:latest
 ```
 
-### Full stack with Prometheus and Grafana
+### Docker Compose
 
-[`examples/docker-compose/`](examples/docker-compose/) runs the exporter, Prometheus (scrape config and starter alerts) and Grafana (datasource and dashboard preconfigured) against your existing Tautulli: set `TAUTULLI_URL` and `TAUTULLI_APIKEY` in `.env`, then `docker compose up -d`.
+[`examples/docker-compose/`](examples/docker-compose/) runs the exporter against your existing Tautulli: set `TAUTULLI_URL` and `TAUTULLI_APIKEY` in `.env`, then `docker compose up -d`.
 
 ## Kubernetes Deployment (Sidecar)
 

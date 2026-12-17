@@ -139,13 +139,3 @@ jobs:
 
       - name: Validate docker-compose.yml
         run: docker compose config --quiet
-
-      - name: Validate Prometheus config and alert rules
-        run: |
-          docker run --rm --entrypoint promtool \
-            -v "$PWD/prometheus:/etc/prometheus:ro" \
-            "$(docker compose config --images | grep prom/prometheus)" \
-            check config /etc/prometheus/prometheus.yml
-
-      - name: Validate the dashboard loader script
-        run: sh -n grafana/load-dashboard.sh

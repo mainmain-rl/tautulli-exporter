@@ -255,11 +255,9 @@ spec:
 A functional dashboard is provided in [`grafana-dashboard.json`](grafana-dashboard.json).
 Import it into Grafana to visualize the metrics.
 
-It uses Grafana's **v2 dashboard schema** (`elements` / `layout`), which Grafana's file provisioning does not read: a provisioned copy shows no panels. The Compose example loads it through the v2 API (`/apis/dashboard.grafana.app/v2beta1/...`) instead.
-
 ### Docker Compose example (`examples/docker-compose/`)
 
-Exporter + Prometheus (scrape config, starter alerts in `prometheus/alerts.yml`) + Grafana (provisioned datasource, uid `prometheus`, which the dashboard's datasource variable defaults to). A one-shot `grafana-dashboard` service (`grafana/load-dashboard.sh`) `PUT`s `../../grafana-dashboard.json` into Grafana and sets it as the home dashboard on every `up`. Only `TAUTULLI_URL` and `TAUTULLI_APIKEY` are required (`.env`). CI checks it with `docker compose config` and `promtool`; when you change it, also run the stack against `test/e2e/fake_tautulli.py` (bound to `0.0.0.0`, `TAUTULLI_URL=http://host.docker.internal:8181`).
+The exporter alone, pointed at an existing Tautulli. Only `TAUTULLI_URL` and `TAUTULLI_APIKEY` are required (`.env`); `host.docker.internal` is mapped through `host-gateway` so a Tautulli on the Docker host is reachable on Linux too. CI checks it with `docker compose config`.
 
 ## Build & Run Locally
 
@@ -279,7 +277,7 @@ export TAUTULLI_APIKEY="your_api_key"
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `pre-commit` | Push to `main` + pull requests | Run pre-commit hooks (format, lint, YAML…); `go-test` is skipped here because `tests` runs it |
-| `tests` | Push to `main` + pull requests | `go test -race` with coverage + Allure PR summary, `govulncheck`, Docker build (amd64, no push) + end-to-end test of the image (`test/e2e/run.sh`), Compose example check (`docker compose config`, `promtool check config`) |
+| `tests` | Push to `main` + pull requests | `go test -race` with coverage + Allure PR summary, `govulncheck`, Docker build (amd64, no push) + end-to-end test of the image (`test/e2e/run.sh`), Compose example check (`docker compose config`) |
 | `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
 | `release-please` | Push to `main` | Opens/updates the **release PR** (next version from conventional commits, `CHANGELOG.md`, `.release-please-manifest.json`) |
 | `release` | Push to `main` | When the manifest version is not tagged yet (i.e. the release PR was merged): tests → release candidate image `X.Y.Z-rc.N` → end-to-end tests (amd64 + arm64) → pre-release `vX.Y.Z-rc.N` → **manual approval** (environment `production`) → promotion of the same digest to `X.Y.Z` / `X.Y` / `latest` + tag `vX.Y.Z` + GitHub Release |
@@ -289,7 +287,7 @@ export TAUTULLI_APIKEY="your_api_key"
 
 ### Dependency updates
 
-[Dependabot](.github/dependabot.yml) opens weekly PRs for Go modules, GitHub Actions (SHA pins included), the Dockerfile base images and the images pinned in `examples/docker-compose/docker-compose.yml`. Minor/patch updates are grouped per ecosystem; major updates come one per PR. Tools pinned in `mise.toml` (Go, golangci-lint, gofumpt, pre-commit) are not covered and are bumped by hand.
+[Dependabot](.github/dependabot.yml) opens weekly PRs for Go modules, GitHub Actions (SHA pins included) and the Dockerfile base images. Minor/patch updates are grouped per ecosystem; major updates come one per PR. Tools pinned in `mise.toml` (Go, golangci-lint, gofumpt, pre-commit) are not covered and are bumped by hand.
 
 ## Dev Releases (Preview Images)
 
@@ -358,8 +356,7 @@ release-please-config.json                 # Release Please config
 .release-please-manifest.json              # Current released version
 test/e2e/run.sh                            # End-to-end test of an image (fake Tautulli)
 test/e2e/fake_tautulli.py                  # Fake Tautulli API used by run.sh
-examples/docker-compose/                   # Exporter + Prometheus + Grafana stack (README, .env.example)
-.github/dependabot.yml                     # Weekly dependency updates
+examples/docker-compose/                   # Exporter-only Compose example (README, .env.example)
 ```
 
 ## How to Extend
