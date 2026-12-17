@@ -17,6 +17,9 @@ on:
         required: true
         type: string
     outputs:
+      image:
+        description: Image name, without tag (ghcr.io/<owner>/<repo>, lowercase)
+        value: ${{ jobs.image.outputs.image }}
       digest:
         description: Digest of the pushed image
         value: ${{ jobs.image.outputs.digest }}
@@ -33,6 +36,7 @@ jobs:
       contents: read
       packages: write
     outputs:
+      image: ${{ steps.image.outputs.name }}
       digest: ${{ steps.push.outputs.digest }}
 
     steps:

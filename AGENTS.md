@@ -271,11 +271,14 @@ export TAUTULLI_APIKEY="your_api_key"
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `pre-commit` | Push to `main` + pull requests | Run pre-commit hooks (format, lint, YAML…); `go-test` is skipped here because `tests` runs it |
-| `tests` | Push to `main` + pull requests | `go test -race` with coverage + Allure PR summary, `govulncheck`, Docker build (amd64, no push) with a `/health` + `/metrics` smoke test |
+| `tests` | Push to `main` + pull requests | `go test -race` with coverage + Allure PR summary, `govulncheck`, Docker build (amd64, no push) + end-to-end test of the image (`test/e2e/run.sh`) |
 | `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
-| `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
+| `release-please` | Push to `main` | Opens/updates the **release PR** (next version from conventional commits, `CHANGELOG.md`, `.release-please-manifest.json`) |
+| `release` | Push to `main` | When the manifest version is not tagged yet (i.e. the release PR was merged): tests → release candidate image `X.Y.Z-rc.N` → end-to-end tests (amd64 + arm64) → pre-release `vX.Y.Z-rc.N` → **manual approval** (environment `production`) → promotion of the same digest to `X.Y.Z` / `X.Y` / `latest` + tag `vX.Y.Z` + GitHub Release |
+| `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
+| `build_and_push_tag` | Push of a tag by a human (e.g. v2.0.1) | Fallback/manual release: build, push and create the GitHub Release |
 
-Both image workflows call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance). `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
+`release`, `build_and_push_dev` and `build_and_push_tag` call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance). `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
 
 ### Dependency updates
 
@@ -293,14 +296,19 @@ Dev images are testing artifacts only and never replace an official release. Onl
 
 **A tag alone is NOT a release.** Every tag must also have a matching GitHub Release. Never consider a release "done" until both the tag and the release exist.
 
-1. **Branch & implement:** work on a feature branch off `main` (any branch name); run `pre-commit run --all-files` before committing (conventional commits).
-2. **PR & merge:** push the branch, open a PR against `main` (`gh pr create`), get it merged **through GitHub** (never `git push origin main`).
-3. **Sync main:** `git checkout main && git pull --ff-only origin main`.
-4. **Bump the version:** follow semver from the latest tag (`git tag --sort=-v:refname | head -1`): patch for fixes, **minor for new features**, major for breaking changes.
-5. **Tag & push:** `git tag -a vX.Y.Z -m "Release vX.Y.Z: <summary>" && git push origin vX.Y.Z`. This triggers the `Tag release` workflow, which runs the tests, publishes the Docker image(s) to GHCR (tags `X.Y.Z`, `X.Y` and `latest`; pre-releases only get `X.Y.Z-suffix`), then **creates the GitHub Release** (`--generate-notes`).
-6. **Verify:** confirm the `Tag release` workflow succeeded (`gh run list`) and the release page exists (`gh release view vX.Y.Z`). If the `release` job failed, rerun it, or create the release by hand: `gh release create vX.Y.Z --title "vX.Y.Z" --generate-notes --verify-tag`. A tag without its release is not done.
+Releases are automated with [Release Please](https://github.com/googleapis/release-please) and the `release` workflow. Versions come from the **conventional commit** titles merged into `main` (squash-merge titles count): `fix:` → patch, `feat:` → minor, `feat!:` / `BREAKING CHANGE:` → major; `ci:`, `chore:`, `docs:`… do not trigger a release on their own.
 
-**Pre-release tags:** for changes under review, an annotated tag `vX.Y.Z-dev` (e.g. `v2.1.0-dev`) may be pushed from the PR commit; the workflow creates its GitHub Release with `--prerelease`.
+1. **Branch & implement:** work on a feature branch off `main` (any branch name); run `pre-commit run --all-files` before committing (conventional commits).
+2. **PR & merge:** push the branch, open a PR against `main`, get it merged **through GitHub** (never `git push origin main`). Use a conventional PR title: it becomes the squash commit and the changelog entry.
+3. **Release PR:** Release Please keeps a PR `chore(main): release X.Y.Z` up to date (version + `CHANGELOG.md`). Merge it when you want to release. To force a version, set `release-as` in `release-please-config.json` (and remove it after the release).
+4. **Candidate:** the merge starts the `release` workflow: tests, image `X.Y.Z-rc.N` (Trivy scan, SBOM, provenance; the binary already reports `X.Y.Z`), end-to-end tests (`test/e2e/run.sh`, amd64 + arm64), then a GitHub **pre-release** `vX.Y.Z-rc.N`.
+5. **Approve:** the `promote` job waits for a reviewer of the `production` environment (Actions → the run → *Review deployments*). You can pull `ghcr.io/mainmain-rl/tautulli-exporter:X.Y.Z-rc.N` and try it first. Rejecting stops the release; the next push to `main` builds a new candidate (`rc.N+1`).
+6. **Promotion:** on approval, the **same image digest** is retagged `X.Y.Z`, `X.Y` and `latest` (no rebuild), tag `vX.Y.Z` and its GitHub Release (notes from `CHANGELOG.md`) are created, and the release PR is labelled `autorelease: tagged`.
+7. **Verify:** `gh release view vX.Y.Z` and the run summary.
+
+**Setup (once):** environment `production` with at least one required reviewer and deployments limited to `main` (the workflow refuses to release otherwise), and a `RELEASE_PLEASE_TOKEN` secret (fine-grained PAT or GitHub App token with Contents + Pull requests write) so the release PR triggers the required checks.
+
+**Manual fallback:** pushing an annotated tag `vX.Y.Z` (or `vX.Y.Z-suffix` for a pre-release) still runs `build_and_push_tag`, which builds, publishes and creates the GitHub Release. Tags created by the `release` workflow use the default token and do not trigger it.
 
 **Never push unless the user explicitly asks; never publish a release without the user's go-ahead; never push to `main` directly, under any circumstance.**
 
@@ -333,7 +341,13 @@ grafana-dashboard.json                # Grafana dashboard (optional)
 .github/workflows/pre-commit.yaml     # Pre-commit hooks (lint, test, format)
 .github/workflows/tests.yaml               # Tests (race, coverage, Allure), govulncheck, Docker build check
 .github/workflows/build_and_push_dev.yaml   # Dev build/push workflow
-.github/workflows/build_and_push_tag.yaml   # Tag release build/push
+.github/workflows/build_and_push_tag.yaml   # Tag release build/push (manual fallback)
+.github/workflows/release-please.yaml      # Release PR (version + CHANGELOG)
+.github/workflows/release.yaml             # Release candidate, e2e, approval, promotion
+.github/workflows/_docker-image.yaml       # Reusable build/scan/push
+release-please-config.json                 # Release Please config
+.release-please-manifest.json              # Current released version
+test/e2e/run.sh                            # End-to-end test of an image (fake Tautulli)
 ```
 
 ## How to Extend

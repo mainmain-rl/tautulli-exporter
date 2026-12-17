@@ -19,7 +19,7 @@ Thanks for contributing to tautulli-exporter! This is a community repo — issue
    ```
 
 4. If you add or change a metric, env var, or behavior, update `AGENTS.md` and `README.md` too.
-5. Open a pull request against `main` using [the PR template](.github/pull_request_template.md) (GitHub pre-fills it).
+5. Open a pull request against `main` with a [conventional commit](https://www.conventionalcommits.org/) title (`fix: …`, `feat: …`): it drives the next version and the changelog. Use [the PR template](.github/pull_request_template.md) (GitHub pre-fills it).
 
 ## Where things live
 
