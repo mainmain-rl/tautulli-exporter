@@ -87,7 +87,9 @@ func testGetActivitySuccess(t *testing.T) {
 			},
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response)
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Errorf("encode fixture: %v", err)
+		}
 	}))
 	defer server.Close()
 
@@ -137,7 +139,9 @@ func testGetActivityError(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(response)
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Errorf("encode fixture: %v", err)
+		}
 	}))
 	defer server.Close()
 

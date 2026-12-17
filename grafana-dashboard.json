@@ -384,7 +384,8 @@
                     "spec": {
                       "expr": "tautulli_user_bandwidth_kbps * 1000",
                       "format": "time_series",
-                      "instant": true
+                      "instant": true,
+                      "legendFormat": "{{user}}"
                     },
                     "version": "v0"
                   },
@@ -472,7 +473,8 @@
                     "spec": {
                       "expr": "sum by (transcode_decision) (tautulli_session_bandwidth_kbps) * 1000",
                       "format": "time_series",
-                      "instant": true
+                      "instant": true,
+                      "legendFormat": "{{transcode_decision}}"
                     },
                     "version": "v0"
                   },
@@ -558,7 +560,8 @@
                     "spec": {
                       "expr": "count by (location) (tautulli_session_bandwidth_kbps)",
                       "format": "time_series",
-                      "instant": true
+                      "instant": true,
+                      "legendFormat": "{{location}}"
                     },
                     "version": "v0"
                   },
