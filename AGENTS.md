@@ -89,6 +89,8 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
 | `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
 | `tautulli_session_bandwidth_kbps` | gauge_vec | Per-session bandwidth (11 labels; some can be blanked with `TAUTULLI_HIDE_SESSION_LABELS`) |
+| `tautulli_user_stream_count` | gauge_vec | Active streams per `user`; not exported when `user` is hidden |
+| `tautulli_user_bandwidth_kbps` | gauge_vec | Bandwidth per `user`, in Kbps; not exported when `user` is hidden |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 
 ## Configuration
