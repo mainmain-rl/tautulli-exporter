@@ -105,6 +105,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_BASE_PATH` | `""` | No | Base path if Tautulli is behind a custom HTTP_ROOT |
 | `TAUTULLI_TIMEOUT` | `5` | No | Timeout for API calls: seconds (`5`) or a Go duration (`5s`, `1m`) |
 | `TAUTULLI_VERIFY_SSL` | `true` | No | `false` for self-signed HTTPS (accepts true/false, 1/0, yes/no, on/off) |
+| `TAUTULLI_CA_FILE` | `""` | No | PEM CA file trusted for Tautulli's HTTPS on top of the system pool; the exporter exits if it is unreadable. Ignored when `TAUTULLI_VERIFY_SSL=false` |
 | `TAUTULLI_REFRESH_INTERVAL` | `30` | No | Background poll interval: seconds or a Go duration |
 | `TAUTULLI_HIDE_SESSION_LABELS` | `""` | No | Comma-separated session labels to blank, e.g. `ip_address,title` (privacy / cardinality) |
 | `LISTEN_HOST` | `0.0.0.0` | No | Host the exporter binds to |
@@ -367,7 +368,7 @@ test/e2e/run.sh                            # End-to-end test of an image (fake T
 
 ## Gotchas
 
-1. **SSL verification:** If Tautulli uses self-signed certs, set `TAUTULLI_VERIFY_SSL=false`.
+1. **SSL verification:** If Tautulli uses self-signed certs, point `TAUTULLI_CA_FILE` at the CA (or the certificate itself). `TAUTULLI_VERIFY_SSL=false` also works but disables verification entirely (a warning is logged).
 2. **Base path:** Some Tautulli instances use `/app` or similar; configure via `TAUTULLI_BASE_PATH`.
 3. **Session bandwidth reset:** `RefreshMetrics` resets the gauge vector before updating—critical for correctness.
 4. **Graceful shutdown:** Server has 5s timeout to stop; if Tautulli doesn't respond, scrape errors accumulate.

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,10 @@ type Config struct {
 	TautulliBasePath  string
 	TautulliTimeout   time.Duration
 	TautulliVerifySSL bool
+	// TautulliRootCAs, when set, replaces the system pool for verifying
+	// Tautulli's certificate (see LoadCAPool). Ignored when TautulliVerifySSL
+	// is false.
+	TautulliRootCAs *x509.CertPool
 }
 
 // TautulliActivity represents the response from Tautulli's get_activity API
@@ -68,8 +73,11 @@ func NewTautulliClient(config Config) *TautulliClient {
 	transport := &http.Transport{
 		DisableKeepAlives: true,
 	}
-	if !config.TautulliVerifySSL {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	switch {
+	case !config.TautulliVerifySSL:
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // #nosec G402 -- explicit opt-out via TAUTULLI_VERIFY_SSL=false
+	case config.TautulliRootCAs != nil:
+		transport.TLSClientConfig = &tls.Config{RootCAs: config.TautulliRootCAs, MinVersion: tls.VersionTLS12}
 	}
 
 	return &TautulliClient{
