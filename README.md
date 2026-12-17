@@ -52,6 +52,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `LISTEN_PORT` | `9105` | Port the exporter listens on |
 | `LISTEN_HOST` | `0.0.0.0` | Host the exporter binds to |
 | `LOG_LEVEL` | `info` | Logging level (debug, info, warn, error) |
+| `LOG_FORMAT` | `text` | Log format: `text` (logfmt-style) or `json` (Loki, ELK…); the HTTP access log follows it |
 
 ## Running with Docker
 

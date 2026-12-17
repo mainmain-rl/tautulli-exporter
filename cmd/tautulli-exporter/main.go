@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -40,12 +41,36 @@ func parseLogLevel(level string) slog.Level {
 	}
 }
 
-// newLogger builds a slog logger writing text logs to stderr, filtered by
-// the requested level.
-func newLogger(level string) *slog.Logger {
-	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: parseLogLevel(level),
-	}))
+// newLogger builds a slog logger writing to w, filtered by the requested
+// level, in JSON when format is "json" and in logfmt-style text otherwise.
+func newLogger(w io.Writer, level, format string) *slog.Logger {
+	options := &slog.HandlerOptions{Level: parseLogLevel(level)}
+	if format == config.LogFormatJSON {
+		return slog.New(slog.NewJSONHandler(w, options))
+	}
+	return slog.New(slog.NewTextHandler(w, options))
+}
+
+// accessLog logs each HTTP request through logger, so the access log follows
+// LOG_LEVEL and LOG_FORMAT like every other log line. Requests to skipPaths
+// are not logged.
+func accessLog(logger *slog.Logger, skipPaths []string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		path := c.Request.URL.Path
+		c.Next()
+
+		if slices.Contains(skipPaths, path) {
+			return
+		}
+		logger.Info("HTTP request",
+			"method", c.Request.Method,
+			"path", path,
+			"status", c.Writer.Status(),
+			"latency", time.Since(start).String(),
+			"client_ip", c.ClientIP(),
+		)
+	}
 }
 
 // ginModeFor maps LOG_LEVEL to the closest gin mode: debug enables gin's
@@ -78,15 +103,16 @@ func RootHandler(c *gin.Context) {
 // are left out of the access log unless gin runs in debug mode.
 var probePaths = []string{"/metrics", "/health"}
 
-// newRouter builds the Gin router with all HTTP routes.
-func newRouter() *gin.Engine {
+// newRouter builds the Gin router with all HTTP routes; requests are logged
+// through logger.
+func newRouter(logger *slog.Logger) *gin.Engine {
 	router := gin.New()
 
-	loggerConfig := gin.LoggerConfig{}
+	var skipPaths []string
 	if gin.Mode() != gin.DebugMode {
-		loggerConfig.SkipPaths = probePaths
+		skipPaths = probePaths
 	}
-	router.Use(gin.LoggerWithConfig(loggerConfig), gin.Recovery())
+	router.Use(accessLog(logger, skipPaths), gin.Recovery())
 
 	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
 	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
@@ -104,9 +130,13 @@ func main() {
 	// Load configuration
 	cfg := config.LoadConfig(Version)
 
-	// Structured logging, filtered by LOG_LEVEL
-	logger := newLogger(cfg.LogLevel)
+	// Structured logging, filtered by LOG_LEVEL, formatted by LOG_FORMAT
+	logger := newLogger(os.Stderr, cfg.LogLevel, cfg.LogFormat)
 	slog.SetDefault(logger)
+	// gin's debug messages (LOG_LEVEL=debug) go through the same logger.
+	gin.DebugPrintFunc = func(format string, values ...any) {
+		logger.Debug(strings.TrimSpace(fmt.Sprintf(format, values...)), "component", "gin")
+	}
 
 	for _, warning := range cfg.Warnings {
 		logger.Warn("Invalid configuration value", "detail", warning)
@@ -155,7 +185,7 @@ func main() {
 
 	// Set up Gin HTTP server
 	gin.SetMode(ginModeFor(cfg.LogLevel))
-	router := newRouter()
+	router := newRouter(logger)
 
 	// Handle graceful shutdown: cancelling this context stops the refresh loop
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
