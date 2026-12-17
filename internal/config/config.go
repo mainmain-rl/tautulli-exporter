@@ -15,6 +15,7 @@ type Config struct {
 	TautulliBasePath        string
 	TautulliTimeout         time.Duration
 	TautulliVerifySSL       bool
+	TautulliCAFile          string // PEM CAs trusted for Tautulli, on top of the system pool
 	TautulliRefreshInterval time.Duration
 	// HiddenSessionLabels lists tautulli_session_bandwidth_kbps labels whose
 	// value is blanked (e.g. ip_address, title) for privacy or cardinality.
@@ -38,6 +39,7 @@ func LoadConfig(version string) Config {
 		TautulliBasePath:        getEnv("TAUTULLI_BASE_PATH", ""),
 		TautulliTimeout:         l.duration("TAUTULLI_TIMEOUT", 5*time.Second),
 		TautulliVerifySSL:       l.boolean("TAUTULLI_VERIFY_SSL", true),
+		TautulliCAFile:          strings.TrimSpace(getEnv("TAUTULLI_CA_FILE", "")),
 		TautulliRefreshInterval: l.duration("TAUTULLI_REFRESH_INTERVAL", 30*time.Second),
 		HiddenSessionLabels:     getEnvAsList("TAUTULLI_HIDE_SESSION_LABELS"),
 		ListenHost:              getEnv("LISTEN_HOST", "0.0.0.0"),

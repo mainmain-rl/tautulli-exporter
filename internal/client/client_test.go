@@ -3,10 +3,13 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -266,5 +269,61 @@ func testGetActivityEscapesAPIKey(t *testing.T) {
 	}
 	if gotCmd != "get_activity" {
 		t.Errorf("Expected cmd get_activity, got %q", gotCmd)
+	}
+}
+
+func TestTautulliCAFile(t *testing.T) {
+	withAllure(t, testTautulliCAFile)
+}
+
+func testTautulliCAFile(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"response":{"result":"success","data":{"stream_count":0,"sessions":[]}}}`))
+	}))
+	defer server.Close()
+
+	config := Config{
+		TautulliURL:       server.URL,
+		TautulliAPIKey:    "test-key",
+		TautulliTimeout:   5 * time.Second,
+		TautulliVerifySSL: true,
+	}
+
+	// Without the CA, the self-signed certificate is rejected.
+	if _, err := NewTautulliClient(config).GetActivity(context.Background()); err == nil {
+		t.Fatal("expected a TLS verification error without the CA file")
+	}
+
+	// With the server's certificate in TAUTULLI_CA_FILE, the request succeeds.
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	if err := os.WriteFile(caFile, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := LoadCAPool(caFile)
+	if err != nil {
+		t.Fatalf("LoadCAPool: %v", err)
+	}
+	config.TautulliRootCAs = pool
+	if _, err := NewTautulliClient(config).GetActivity(context.Background()); err != nil {
+		t.Fatalf("expected success with the CA file, got %v", err)
+	}
+}
+
+func TestLoadCAPoolErrors(t *testing.T) {
+	withAllure(t, testLoadCAPoolErrors)
+}
+
+func testLoadCAPoolErrors(t *testing.T) {
+	if _, err := LoadCAPool(filepath.Join(t.TempDir(), "missing.pem")); err == nil {
+		t.Error("expected an error for a missing file")
+	}
+
+	notPEM := filepath.Join(t.TempDir(), "bad.pem")
+	if err := os.WriteFile(notPEM, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadCAPool(notPEM); err == nil || !strings.Contains(err.Error(), "no PEM certificate") {
+		t.Errorf("expected a 'no PEM certificate' error, got %v", err)
 	}
 }
