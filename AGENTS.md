@@ -267,8 +267,8 @@ export TAUTULLI_APIKEY="your_api_key"
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `pre-commit` | Push to `main` + pull requests | Run pre-commit hooks locally before pushing |
-| `allure-test-summary` | PR opened, synchronize, reopened | Generate Allure test report summary |
+| `pre-commit` | Push to `main` + pull requests | Run pre-commit hooks (format, lint, YAML…); `go-test` is skipped here because `tests` runs it |
+| `tests` | Push to `main` + pull requests | `go test -race` with coverage + Allure PR summary, `govulncheck`, Docker build (amd64, no push) with a `/health` + `/metrics` smoke test |
 | `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
 | `build_and_push_tag` | Push to tags (e.g., v2.0.1) | Build and push Docker image to prod registry |
 
@@ -327,7 +327,7 @@ internal/metrics/metrics_test.go      # Metric helper tests
 grafana-dashboard.json                # Grafana dashboard (optional)
 .env.example                          # Environment variable template
 .github/workflows/pre-commit.yaml     # Pre-commit hooks (lint, test, format)
-.github/workflows/allure-test-summary.yaml  # Allure test reports
+.github/workflows/tests.yaml               # Tests (race, coverage, Allure), govulncheck, Docker build check
 .github/workflows/build_and_push_dev.yaml   # Dev build/push workflow
 .github/workflows/build_and_push_tag.yaml   # Tag release build/push
 ```
