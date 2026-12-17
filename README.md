@@ -11,7 +11,7 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 - **Lightweight**: Written in Go for minimal resource usage
 - **Fast**: Efficient HTTP client and Prometheus metrics handling
 - **Container-friendly**: Easy to deploy in Docker/Kubernetes
-- **Health checks**: Built-in `/health` endpoint for monitoring
+- **Health checks**: `/health` (liveness: the process is up) and `/ready` (readiness: the last scrape of Tautulli succeeded recently)
 - **Environment-based configuration**: All settings via environment variables
 - **Grafana Dashboard**: A functional [Grafana Dashboard](grafana-dashboard.json)
 
@@ -34,6 +34,7 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 | `tautulli_user_stream_count` | gauge | Active streams per user (`user` label); not exported when `user` is in `TAUTULLI_HIDE_SESSION_LABELS` |
 | `tautulli_user_bandwidth_kbps` | gauge | Bandwidth of all active streams of a user, in Kbps; same rule |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
+| `tautulli_last_success_timestamp_seconds` | gauge | Unix timestamp of the last successful scrape (0 until the first one) |
 
 ## Configuration
 
@@ -53,6 +54,14 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `LISTEN_HOST` | `0.0.0.0` | Host the exporter binds to |
 | `LOG_LEVEL` | `info` | Logging level (debug, info, warn, error) |
 | `LOG_FORMAT` | `text` | Log format: `text` (logfmt-style) or `json` (Loki, ELK…); the HTTP access log follows it |
+
+## Endpoints
+
+| Path | Description |
+|---|---|
+| `/metrics` | Prometheus metrics (latest cached values; a scrape never calls Tautulli) |
+| `/health` | **Liveness**: always `200` while the process runs |
+| `/ready` | **Readiness**: `200` when the last scrape of Tautulli succeeded and is recent, `503` otherwise (no scrape yet, failure, or a success older than 3 × `TAUTULLI_REFRESH_INTERVAL`, at least interval + `TAUTULLI_TIMEOUT`). The JSON body gives `status`, `last_scrape`, `last_success` and `error` |
 
 ## Running with Docker
 
@@ -84,7 +93,7 @@ docker run -p 9105:9105 \
           name: tautulli-exporter
           key: apikey
   readinessProbe:
-    httpGet: { path: /health, port: 9105 }
+    httpGet: { path: /ready, port: 9105 }
   livenessProbe:
     httpGet: { path: /health, port: 9105 }
 ```

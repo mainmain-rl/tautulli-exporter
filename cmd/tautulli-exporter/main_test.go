@@ -3,14 +3,29 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"tautulli-exporter/internal/config"
+	"tautulli-exporter/internal/metrics"
 )
+
+// testNow is the fixed clock of the readiness tests.
+var testNow = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+// testRouter builds the router with a /ready that always reports a fresh
+// successful scrape.
+func testRouter(logger *slog.Logger) http.Handler {
+	status := func() metrics.ScrapeStatus {
+		return metrics.ScrapeStatus{LastScrape: testNow, LastSuccess: testNow}
+	}
+	return newRouter(logger, readyHandler(status, func() time.Time { return testNow }, time.Minute))
+}
 
 func TestParseLogLevel(t *testing.T) {
 	tests := []struct {
@@ -75,7 +90,7 @@ func TestNewLoggerJSON(t *testing.T) {
 }
 
 func TestRoutes(t *testing.T) {
-	router := newRouter(slog.New(slog.DiscardHandler))
+	router := testRouter(slog.New(slog.DiscardHandler))
 
 	tests := []struct {
 		name       string
@@ -85,6 +100,7 @@ func TestRoutes(t *testing.T) {
 	}{
 		{name: "root", path: "/", expectedOK: true, contains: []string{"tautulli-exporter", "/metrics", "/health"}},
 		{name: "health", path: "/health", expectedOK: true, contains: []string{"ok"}},
+		{name: "ready", path: "/ready", expectedOK: true, contains: []string{`"status":"ready"`}},
 		{name: "metrics", path: "/metrics", expectedOK: true},
 		{name: "unknown path 404", path: "/nope", expectedOK: false},
 		{name: "unknown nested path 404", path: "/health/nope", expectedOK: false},
@@ -112,7 +128,7 @@ func TestRoutes(t *testing.T) {
 }
 
 func TestRouterMethods(t *testing.T) {
-	router := newRouter(slog.New(slog.DiscardHandler))
+	router := testRouter(slog.New(slog.DiscardHandler))
 	tests := []struct {
 		method, path string
 		expected     int
@@ -131,9 +147,9 @@ func TestRouterMethods(t *testing.T) {
 }
 
 func TestJSONResponses(t *testing.T) {
-	router := newRouter(slog.New(slog.DiscardHandler))
+	router := testRouter(slog.New(slog.DiscardHandler))
 	tests := map[string]string{
-		"/":       `{"health_path":"/health","metrics_path":"/metrics","service":"tautulli-exporter"}`,
+		"/":       `{"health_path":"/health","metrics_path":"/metrics","ready_path":"/ready","service":"tautulli-exporter"}`,
 		"/health": `{"status":"ok","version":"` + Version + `"}`,
 	}
 	for path, expected := range tests {
@@ -171,7 +187,7 @@ func TestRecoverPanics(t *testing.T) {
 
 func TestAccessLogProbesAtDebugLevel(t *testing.T) {
 	var buf bytes.Buffer
-	router := newRouter(newLogger(&buf, "debug", config.LogFormatText))
+	router := testRouter(newLogger(&buf, "debug", config.LogFormatText))
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
 
 	output := buf.String()
@@ -182,13 +198,13 @@ func TestAccessLogProbesAtDebugLevel(t *testing.T) {
 
 func TestRouterSkipsProbesInAccessLog(t *testing.T) {
 	var buf bytes.Buffer
-	router := newRouter(newLogger(&buf, "info", config.LogFormatJSON))
-	for _, path := range []string{"/metrics", "/health", "/"} {
+	router := testRouter(newLogger(&buf, "info", config.LogFormatJSON))
+	for _, path := range []string{"/metrics", "/health", "/ready", "/"} {
 		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
 	}
 
 	output := strings.TrimSpace(buf.String())
-	if strings.Contains(output, "/metrics") || strings.Contains(output, "/health") {
+	if strings.Contains(output, "/metrics") || strings.Contains(output, "/health") || strings.Contains(output, "/ready") {
 		t.Errorf("Expected probe paths to be skipped in the access log, got %q", output)
 	}
 
@@ -199,5 +215,71 @@ func TestRouterSkipsProbesInAccessLog(t *testing.T) {
 	}
 	if record["msg"] != "HTTP request" || record["path"] != "/" || record["method"] != "GET" || record["status"] != float64(200) {
 		t.Errorf("Unexpected access log record: %v", record)
+	}
+}
+
+func TestReadyHandler(t *testing.T) {
+	const maxAge = 90 * time.Second
+	failed := errors.New("failed to make request: connection refused")
+	tests := []struct {
+		name         string
+		status       metrics.ScrapeStatus
+		expectedCode int
+		expectedBody string
+	}{
+		{
+			name:         "fresh success is ready",
+			status:       metrics.ScrapeStatus{LastScrape: testNow.Add(-10 * time.Second), LastSuccess: testNow.Add(-10 * time.Second)},
+			expectedCode: http.StatusOK,
+			expectedBody: `{"status":"ready","last_scrape":"2026-01-02T03:03:55Z","last_success":"2026-01-02T03:03:55Z"}`,
+		},
+		{
+			name: "failed scrape is not ready",
+			status: metrics.ScrapeStatus{
+				LastScrape: testNow.Add(-5 * time.Second), LastSuccess: testNow.Add(-35 * time.Second), LastError: failed.Error(),
+			},
+			expectedCode: http.StatusServiceUnavailable,
+			expectedBody: `{"status":"not_ready","last_scrape":"2026-01-02T03:04:00Z","last_success":"2026-01-02T03:03:30Z","error":"failed to make request: connection refused"}`,
+		},
+		{
+			name:         "stale success is not ready",
+			status:       metrics.ScrapeStatus{LastScrape: testNow.Add(-2 * time.Minute), LastSuccess: testNow.Add(-2 * time.Minute)},
+			expectedCode: http.StatusServiceUnavailable,
+			expectedBody: `{"status":"not_ready","last_scrape":"2026-01-02T03:02:05Z","last_success":"2026-01-02T03:02:05Z","error":"last successful scrape is older than 1m30s"}`,
+		},
+		{
+			name:         "no scrape yet is not ready",
+			expectedCode: http.StatusServiceUnavailable,
+			expectedBody: `{"status":"not_ready","last_scrape":null,"last_success":null,"error":"no scrape of Tautulli completed yet"}`,
+		},
+		{
+			name:         "first scrape failed is not ready",
+			status:       metrics.ScrapeStatus{LastScrape: testNow, LastError: failed.Error()},
+			expectedCode: http.StatusServiceUnavailable,
+			expectedBody: `{"status":"not_ready","last_scrape":"2026-01-02T03:04:05Z","last_success":null,"error":"failed to make request: connection refused"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := readyHandler(func() metrics.ScrapeStatus { return tt.status }, func() time.Time { return testNow }, maxAge)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/ready", nil))
+			if w.Code != tt.expectedCode {
+				t.Errorf("expected status %d, got %d", tt.expectedCode, w.Code)
+			}
+			if w.Body.String() != tt.expectedBody {
+				t.Errorf("expected body %s, got %s", tt.expectedBody, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestReadyMaxAge(t *testing.T) {
+	if got := readyMaxAge(30*time.Second, 5*time.Second); got != 90*time.Second {
+		t.Errorf("expected 3 intervals (1m30s), got %s", got)
+	}
+	// A timeout longer than two intervals must not make a slow scrape stale
+	if got := readyMaxAge(2*time.Second, 10*time.Second); got != 12*time.Second {
+		t.Errorf("expected interval + timeout (12s), got %s", got)
 	}
 }

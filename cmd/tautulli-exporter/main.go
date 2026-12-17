@@ -82,7 +82,7 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 
 // probePaths are hit by Prometheus and health probes every few seconds; their
 // requests are logged at debug level so they only show up with LOG_LEVEL=debug.
-var probePaths = []string{"/metrics", "/health"}
+var probePaths = []string{"/metrics", "/health", "/ready"}
 
 // accessLog logs each HTTP request through logger, so the access log follows
 // LOG_LEVEL and LOG_FORMAT like every other log line.
@@ -165,20 +165,76 @@ func RootHandler(w http.ResponseWriter, _ *http.Request) {
 		"service":      "tautulli-exporter",
 		"metrics_path": "/metrics",
 		"health_path":  "/health",
+		"ready_path":   "/ready",
 	})
 }
 
+// readyMaxAge is how old the last successful scrape may be for /ready to
+// answer 200: three refresh intervals, and never less than one interval plus
+// the API timeout, so a single slow scrape does not flip readiness.
+func readyMaxAge(interval, timeout time.Duration) time.Duration {
+	return max(3*interval, interval+timeout)
+}
+
+// readyResponse is the body of /ready. Timestamps are null until the first
+// scrape (or success).
+type readyResponse struct {
+	Status      string     `json:"status"`
+	LastScrape  *time.Time `json:"last_scrape"`
+	LastSuccess *time.Time `json:"last_success"`
+	Error       string     `json:"error,omitempty"`
+}
+
+// readyHandler answers 200 when the last scrape of Tautulli succeeded and is
+// younger than maxAge, 503 otherwise (no scrape yet, failed or stale scrape).
+// status and now are injected for tests.
+func readyHandler(status func() metrics.ScrapeStatus, now func() time.Time, maxAge time.Duration) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		s := status()
+		body := readyResponse{
+			Status:      "ready",
+			LastScrape:  timeOrNil(s.LastScrape),
+			LastSuccess: timeOrNil(s.LastSuccess),
+			Error:       s.LastError,
+		}
+		code := http.StatusOK
+		if !s.Ready(now(), maxAge) {
+			body.Status = "not_ready"
+			code = http.StatusServiceUnavailable
+			switch {
+			case body.Error != "":
+			case s.LastScrape.IsZero():
+				body.Error = "no scrape of Tautulli completed yet"
+			default:
+				body.Error = fmt.Sprintf("last successful scrape is older than %s", maxAge)
+			}
+		}
+		writeJSON(w, code, body)
+	}
+}
+
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	t = t.UTC().Truncate(time.Second)
+	return &t
+}
+
 // newRouter builds the HTTP handler with all routes; requests are logged
-// through logger. GET routes also answer HEAD; unknown paths get a 404 and
-// other methods a 405.
-func newRouter(logger *slog.Logger) http.Handler {
+// through logger. ready serves /ready (see readyHandler). GET routes also
+// answer HEAD; unknown paths get a 404 and other methods a 405.
+func newRouter(logger *slog.Logger, ready http.Handler) http.Handler {
 	mux := http.NewServeMux()
 
 	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
 	mux.Handle("GET /metrics", promhttp.Handler())
 
-	// Health endpoint
+	// Liveness: the process is up
 	mux.HandleFunc("GET /health", HealthCheckHandler)
+
+	// Readiness: the last scrape of Tautulli succeeded recently
+	mux.Handle("GET /ready", ready)
 
 	// Root endpoint ({$} matches "/" only, not every path)
 	mux.HandleFunc("GET /{$}", RootHandler)
@@ -240,7 +296,8 @@ func main() {
 	})
 
 	// HTTP routes
-	router := newRouter(logger)
+	maxAge := readyMaxAge(cfg.TautulliRefreshInterval, cfg.TautulliTimeout)
+	router := newRouter(logger, readyHandler(metrics.LastScrapeStatus, time.Now, maxAge))
 
 	// Handle graceful shutdown: cancelling this context stops the refresh loop
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

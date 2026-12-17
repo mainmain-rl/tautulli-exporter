@@ -7,7 +7,7 @@ This document guides AI agents working on the tautulli-exporter codebase.
 - **Lightweight**: Written in Go for minimal resource usage
 - **Fast**: Efficient HTTP client and Prometheus metrics handling
 - **Container-friendly**: Easy to deploy in Docker/Kubernetes
-- **Health checks**: Built-in `/health` endpoint for monitoring
+- **Health checks**: `/health` (liveness: the process is up) and `/ready` (readiness: the last scrape of Tautulli succeeded recently)
 - **Environment-based configuration**: All settings via environment variables
 - **Grafana Dashboard**: A functional [Grafana Dashboard](grafana-dashboard.json)
 
@@ -104,6 +104,7 @@ main(): ctx cancelled on SIGINT/SIGTERM
 | `tautulli_user_stream_count` | gauge_vec | Active streams per `user`; not exported when `user` is hidden |
 | `tautulli_user_bandwidth_kbps` | gauge_vec | Bandwidth per `user`, in Kbps; not exported when `user` is hidden |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
+| `tautulli_last_success_timestamp_seconds` | gauge | Unix timestamp of the last successful scrape (0 until the first one) |
 
 ## Configuration
 
@@ -139,6 +140,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - Calls `client.GetActivity(ctx)`; a cancelled `ctx` (shutdown) aborts the request without counting a scrape error
 - Updates all Prometheus gauges
 - Resets session bandwidth gauge vector before updating
+- Records the outcome (`metrics.LastScrapeStatus()`: last scrape, last success, last error) for `/ready`; a cancelled scrape is not recorded
 - **Caller:** `metrics.StartAutoRefresh()` (background loop)
 
 ### `metrics.StartAutoRefresh(ctx, client, interval)`
@@ -150,7 +152,8 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - Loads config from env vars
 - Validates `TAUTULLI_APIKEY` (required)
 - Starts the background auto-refresh loop
-- Sets up the `net/http` routes `/`, `/health`, `/metrics` (`newRouter`: `http.ServeMux` + slog access log + panic recovery; `/metrics` served from `promhttp`, cached values)
+- Sets up the `net/http` routes `/`, `/health`, `/ready`, `/metrics` (`newRouter`: `http.ServeMux` + slog access log + panic recovery; `/metrics` served from `promhttp`, cached values)
+- `/health` is liveness (always 200); `/ready` is readiness (`readyHandler`): 200 when `metrics.LastScrapeStatus()` reports a successful last scrape younger than `readyMaxAge` (3 × refresh interval, at least interval + timeout), 503 with `status`, `last_scrape`, `last_success`, `error` otherwise
 - Starts HTTP server in goroutine
 - Waits for SIGINT/SIGTERM, then graceful shutdown (5s timeout)
 
@@ -162,16 +165,17 @@ Run everything with `go test -race ./...` (CI also collects coverage). Unit test
 |---------|----------------------|
 | `internal/client` | Config passthrough; `GetActivity` against `httptest` servers: success, `"result": "error"`, timeout; API key escaped in the URL and redacted from errors |
 | `internal/config` | Defaults, overrides, invalid values falling back to the default with a warning (numbers, durations, ports, booleans) |
-| `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels |
-| `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, routes (`/`, `/health`, `/metrics`, 404), probes skipped in the access log |
+| `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels; scrape status and readiness |
+| `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, routes (`/`, `/health`, `/ready`, `/metrics`, 404), `/ready` (fresh success → 200; failure, stale success, no scrape yet → 503), probes skipped in the access log |
 
 Name new tests after the behaviour they check and keep them next to the code (`*_test.go` in the same package).
 
 ### End-to-end test (`test/e2e/`)
 
-`test/e2e/run.sh <image> [platform] [expected-version]` starts `fake_tautulli.py` (3 fixed sessions, API key `e2e-secret-key`) and the exporter image on a private Docker network, then checks:
+`test/e2e/run.sh <image> [platform] [expected-version]` starts `fake_tautulli.py` (3 fixed sessions, API key `e2e-secret-key`) and the exporter image (host network), then checks:
 - `/health`, `/` and `/metrics`;
 - every metric value derived from the fixture;
+- `/ready` answers 200, then 503 once the fake Tautulli is stopped (while `/health` stays 200);
 - that the API key never appears in the logs.
 
 CI runs it on every pull request (amd64) and on each release candidate (amd64 + arm64). To run it locally (Docker required):
@@ -237,7 +241,7 @@ spec:
               key: apikey
       readinessProbe:
         httpGet:
-          path: /health
+          path: /ready
           port: 9105
       livenessProbe:
         httpGet:
@@ -367,7 +371,7 @@ examples/docker-compose/                   # Exporter-only Compose example (READ
 
 ## How to Debug
 
-1. Check `/health` endpoint for service status.
+1. Check `/health` (process up) and `/ready` (its JSON body shows the last scrape, last success and error).
 2. Check `/metrics` for latest scrape (look at `tautulli_scrape_duration_seconds`, `tautulli_up`).
 3. Review logs for "Failed to fetch activity from Tautulli".
 4. Verify env vars (especially `TAUTULLI_APIKEY`).
