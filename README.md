@@ -99,15 +99,10 @@ export TAUTULLI_APIKEY="your_api_key"
 
 ## Development
 
-The Go implementation maintains the same functionality as the original Python version:
-- Async HTTP client (using Go's concurrent model)
-- Prometheus metrics with the same names and help text
-- Health checks at `/health`
-- Root endpoint at `/`
-- Environment-based configuration
-- Graceful shutdown handling
+```bash
+go test -race ./...           # unit tests
+pre-commit run --all-files    # format, lint, tests
+docker build -t tautulli-exporter:local . && test/e2e/run.sh tautulli-exporter:local   # end-to-end test
+```
 
-The main differences are:
-- **Performance**: Go's native concurrency and lower memory footprint
-- **Simplicity**: No external dependencies beyond Prometheus client library
-- **Deployment**: Smaller container images and faster startup times
+See [AGENTS.md](AGENTS.md) for the architecture, the test layout and the release process. This exporter started as a Go rewrite of an earlier Python version; metric names and help texts were kept.

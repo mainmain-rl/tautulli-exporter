@@ -27,25 +27,36 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 ## Architecture
 
 ```
-┌─────────────────┐     ┌──────────────────────┐     ┌─────────────┐
-│   Tautulli API  │────▶│    metrics.Refresh    │─────▶│ Prometheus  │
-│   (HTTP GET)    │     │                      │     │   Registry   │
-└─────────────────┘     └──────────────────────┘     └─────────────┘
-                              │
-                              ▼
-                    ┌──────────────────┐
-                    │  HTTP Handler    │
-                    │  /metrics        │
-                    └──────────────────┘
+main(): ctx cancelled on SIGINT/SIGTERM
+   │ go
+   ▼
+┌──────────────────────────────────┐
+│ metrics.StartAutoRefresh(ctx, …) │
+└──────────────────────────────────┘
+   │ now, then every TAUTULLI_REFRESH_INTERVAL
+   ▼
+┌──────────────────────────────────┐   HTTP GET     ┌───────────────────┐
+│ metrics.RefreshMetrics(ctx, c)   │───────────────▶│ Tautulli API      │
+│  └─ client.GetActivity(ctx)      │◀───────────────│ cmd=get_activity  │
+└──────────────────────────────────┘     JSON       └───────────────────┘
+   │ Set / Reset gauges
+   ▼
+┌──────────────────────────────────┐  GET /metrics  ┌───────────────────┐
+│ Prometheus default registry      │◀───────────────│ Prometheus        │
+│  served by promhttp.Handler()    │ (HTTP server)  │                   │
+└──────────────────────────────────┘                └───────────────────┘
 ```
+
+`/metrics` only reads the registry: a Prometheus scrape never triggers a call to Tautulli.
 
 ### Components
 
 | Package | Responsibility |
 |---------|---------------|
 | `internal/client` | HTTP client to Tautulli API, parses activity JSON |
+| `internal/config` | Environment variables → `Config`, with defaults and warnings for invalid values |
 | `internal/metrics` | Prometheus metric definitions + refresh logic |
-| `cmd/tautulli-exporter` | HTTP server, graceful shutdown |
+| `cmd/tautulli-exporter` | Logger, HTTP server and routes, graceful shutdown |
 
 ## API Contract (Tautulli)
 
@@ -144,24 +155,29 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 
 ## Testing Patterns
 
-### Client tests (`internal/client/*_test.go`)
-- `TestNewTautulliClient`: validates config passthrough
-- `TestGetActivitySuccess`: mock server returns 200 + JSON
-- `TestGetActivityError`: mock server returns `"result": "error"`
-- `TestGetActivityTimeout`: context deadline exceeded
+Run everything with `go test -race ./...` (CI also collects coverage). Unit tests use the Allure framework (`allure.Wrap`, via a `withAllure` helper) and write their results to `allure-results/` (git-ignored).
 
-### Metrics tests (`internal/metrics/*_test.go`)
-- `TestRefreshMetricsSuccess` / `TestRefreshMetricsFailure`: full refresh against a mock Tautulli server
-- `TestStartAutoRefresh`: background loop polls and stops on context cancellation
-- `TestRefreshMetricsCancelledContext`: a cancelled scrape leaves `tautulli_up` and the error counter alone
-- `TestSetHiddenSessionLabels`: blanking of privacy/cardinality labels
-- `TestAsFloat64`: type conversion (nil, int, float64, string)
-- `TestAsInt`: type conversion
-- `TestNormalizeTranscodeDecision`: maps Tautulli strings to stable labels
-- `TestSessionTitle`: builds "Series - Episode" or full title
-- `TestSessionLabels`: extracts labels from session
+| Package | What the tests cover |
+|---------|----------------------|
+| `internal/client` | Config passthrough; `GetActivity` against `httptest` servers: success, `"result": "error"`, timeout; API key escaped in the URL and redacted from errors |
+| `internal/config` | Defaults, overrides, invalid values falling back to the default with a warning (numbers, durations, ports, booleans) |
+| `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels |
+| `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, routes (`/`, `/health`, `/metrics`, 404), probes skipped in the access log |
 
-**Note:** Tests use Allure framework (`allure.Wrap`).
+Name new tests after the behaviour they check and keep them next to the code (`*_test.go` in the same package).
+
+### End-to-end test (`test/e2e/`)
+
+`test/e2e/run.sh <image> [platform] [expected-version]` starts `fake_tautulli.py` (3 fixed sessions, API key `e2e-secret-key`) and the exporter image on a private Docker network, then checks:
+- `/health`, `/` and `/metrics`;
+- every metric value derived from the fixture;
+- that the API key never appears in the logs.
+
+CI runs it on every pull request (amd64) and on each release candidate (amd64 + arm64). To run it locally (Docker required):
+
+```bash
+docker build -t tautulli-exporter:local . && test/e2e/run.sh tautulli-exporter:local
+```
 
 ## Prometheus Client Usage
 
@@ -237,25 +253,6 @@ spec:
 
 A functional dashboard is provided in [`grafana-dashboard.json`](grafana-dashboard.json).
 Import it into Grafana to visualize the metrics.
-
-## Development Notes
-
-- The Go implementation maintains the same functionality as the original Python version
-- Async HTTP client (using Go's concurrent model)
-- Prometheus metrics with the same names and help text
-- Health checks at `/health`
-- Root endpoint at `/`
-- Environment-based configuration
-- Graceful shutdown handling
-
-## Differences from Python Version
-
-| Aspect | Go Implementation | Python Original |
-|--------|-------------------|-----------------|
-| Concurrency | Native Go goroutines | asyncio/asyncio |
-| Memory footprint | Lower (compiled) | Higher (interpreter overhead) |
-| Startup time | Faster (binary) | Slower (Python startup) |
-| Container size | Smaller (~10MB base) | Larger (~50MB+ base) |
 
 ## Build & Run Locally
 
@@ -334,9 +331,11 @@ Run `pre-commit run --all-files` before committing:
 
 ```
 cmd/tautulli-exporter/main.go          # HTTP server entrypoint
+cmd/tautulli-exporter/main_test.go     # Logger, router and handler tests
 internal/client/client.go             # Tautulli API client
 internal/client/client_test.go        # Client tests
 internal/config/config.go             # Environment-based config loading
+internal/config/config_test.go        # Config tests
 internal/metrics/metrics.go           # Prometheus metrics + refresh logic
 internal/metrics/metrics_test.go      # Metric helper tests
 grafana-dashboard.json                # Grafana dashboard (optional)
@@ -351,6 +350,7 @@ grafana-dashboard.json                # Grafana dashboard (optional)
 release-please-config.json                 # Release Please config
 .release-please-manifest.json              # Current released version
 test/e2e/run.sh                            # End-to-end test of an image (fake Tautulli)
+test/e2e/fake_tautulli.py                  # Fake Tautulli API used by run.sh
 ```
 
 ## How to Extend
