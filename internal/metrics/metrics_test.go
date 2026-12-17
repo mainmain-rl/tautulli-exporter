@@ -281,7 +281,7 @@ func testRefreshMetricsSuccess(t *testing.T) {
 		TautulliTimeout: 5 * time.Second,
 	})
 
-	RefreshMetrics(c)
+	RefreshMetrics(context.Background(), c)
 
 	if got := testutil.ToFloat64(up); got != 1 {
 		t.Errorf("Expected tautulli_up=1, got %v", got)
@@ -306,7 +306,7 @@ func testRefreshMetricsFailure(t *testing.T) {
 		TautulliTimeout: 500 * time.Millisecond,
 	})
 
-	RefreshMetrics(c)
+	RefreshMetrics(context.Background(), c)
 
 	if got := testutil.ToFloat64(up); got != 0 {
 		t.Errorf("Expected tautulli_up=0 after failed scrape, got %v", got)
@@ -361,5 +361,96 @@ func testStartAutoRefresh(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if got := calls.Load(); got != afterCancel {
 		t.Errorf("Expected no refreshes after cancellation, got %d more", got-afterCancel)
+	}
+}
+
+func TestRefreshMetricsSessionBandwidthKeepsDecimals(t *testing.T) {
+	withAllure(t, testRefreshMetricsSessionBandwidthKeepsDecimals)
+}
+
+func testRefreshMetricsSessionBandwidthKeepsDecimals(t *testing.T) {
+	server := newActivityServer(t, map[string]interface{}{
+		"stream_count": float64(1),
+		"sessions": []interface{}{
+			map[string]interface{}{"session_key": "42", "user": "alice", "bandwidth": float64(1234.5)},
+		},
+	}, nil)
+	defer server.Close()
+
+	c := client.NewTautulliClient(client.Config{
+		TautulliURL:     server.URL,
+		TautulliAPIKey:  "test-key",
+		TautulliTimeout: 5 * time.Second,
+	})
+
+	RefreshMetrics(context.Background(), c)
+
+	gauge, err := sessionBandwidthKbps.GetMetricWith(sessionLabels(client.Session{SessionKey: "42", User: "alice"}))
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if got := testutil.ToFloat64(gauge); got != 1234.5 {
+		t.Errorf("Expected session bandwidth 1234.5, got %v", got)
+	}
+}
+
+func TestRefreshMetricsCancelledContext(t *testing.T) {
+	withAllure(t, testRefreshMetricsCancelledContext)
+}
+
+func testRefreshMetricsCancelledContext(t *testing.T) {
+	server := newActivityServer(t, map[string]interface{}{"stream_count": float64(1)}, nil)
+	defer server.Close()
+
+	c := client.NewTautulliClient(client.Config{
+		TautulliURL:     server.URL,
+		TautulliAPIKey:  "test-key",
+		TautulliTimeout: 5 * time.Second,
+	})
+
+	// Start from a successful scrape
+	RefreshMetrics(context.Background(), c)
+	errorsBefore := testutil.ToFloat64(scrapeErrorsTotal)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	RefreshMetrics(ctx, c)
+
+	if got := testutil.ToFloat64(up); got != 1 {
+		t.Errorf("A cancelled scrape should not flip tautulli_up to 0, got %v", got)
+	}
+	if got := testutil.ToFloat64(scrapeErrorsTotal); got != errorsBefore {
+		t.Errorf("A cancelled scrape should not count as an error (%v -> %v)", errorsBefore, got)
+	}
+}
+
+func TestSetHiddenSessionLabels(t *testing.T) {
+	withAllure(t, testSetHiddenSessionLabels)
+}
+
+func testSetHiddenSessionLabels(t *testing.T) {
+	defer SetHiddenSessionLabels(nil)
+
+	ignored := SetHiddenSessionLabels([]string{"ip_address", "title", "session_key", "nope"})
+	if len(ignored) != 2 || ignored[0] != "session_key" || ignored[1] != "nope" {
+		t.Errorf("Expected [session_key nope] to be ignored, got %v", ignored)
+	}
+
+	labels := sessionLabels(client.Session{
+		SessionKey: "7",
+		User:       "bob",
+		IpAddress:  "10.0.0.2",
+		Title:      "Movie",
+	})
+	if labels["ip_address"] != "" || labels["title"] != "" {
+		t.Errorf("Expected ip_address and title to be blanked, got %q / %q", labels["ip_address"], labels["title"])
+	}
+	if labels["session_key"] != "7" || labels["user"] != "bob" {
+		t.Errorf("Other labels should be kept, got %v", labels)
+	}
+
+	SetHiddenSessionLabels(nil)
+	if got := sessionLabels(client.Session{IpAddress: "10.0.0.2"})["ip_address"]; got != "10.0.0.2" {
+		t.Errorf("Expected ip_address to be visible again, got %q", got)
 	}
 }

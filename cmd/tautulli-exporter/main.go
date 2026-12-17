@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -73,9 +74,19 @@ func RootHandler(c *gin.Context) {
 	})
 }
 
+// probePaths are hit by Prometheus and health probes every few seconds; they
+// are left out of the access log unless gin runs in debug mode.
+var probePaths = []string{"/metrics", "/health"}
+
 // newRouter builds the Gin router with all HTTP routes.
 func newRouter() *gin.Engine {
-	router := gin.Default()
+	router := gin.New()
+
+	loggerConfig := gin.LoggerConfig{}
+	if gin.Mode() != gin.DebugMode {
+		loggerConfig.SkipPaths = probePaths
+	}
+	router.Use(gin.LoggerWithConfig(loggerConfig), gin.Recovery())
 
 	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
 	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
@@ -97,6 +108,10 @@ func main() {
 	logger := newLogger(cfg.LogLevel)
 	slog.SetDefault(logger)
 
+	for _, warning := range cfg.Warnings {
+		logger.Warn("Invalid configuration value", "detail", warning)
+	}
+
 	// Validate required configuration
 	if cfg.TautulliAPIKey == "" {
 		logger.Error("TAUTULLI_APIKEY environment variable is required")
@@ -113,6 +128,15 @@ func main() {
 	}
 	tautulliClient := client.NewTautulliClient(tautulliConfig)
 
+	ignoredLabels := metrics.SetHiddenSessionLabels(cfg.HiddenSessionLabels)
+	if len(ignoredLabels) > 0 {
+		logger.Warn("Ignoring unknown or non-hideable session labels in TAUTULLI_HIDE_SESSION_LABELS",
+			"ignored", ignoredLabels, "hideable", metrics.SessionLabelNames[1:])
+	}
+	hiddenLabels := slices.DeleteFunc(slices.Clone(cfg.HiddenSessionLabels), func(name string) bool {
+		return slices.Contains(ignoredLabels, name)
+	})
+
 	// Set up Gin HTTP server
 	gin.SetMode(ginModeFor(cfg.LogLevel))
 	router := newRouter()
@@ -128,6 +152,9 @@ func main() {
 	logger.Info("Starting tautulli-exporter", "version", cfg.Version)
 	logger.Info("Tautulli instance target", "url", cfg.TautulliURL)
 	logger.Info("Tautulli refresh interval", "interval", cfg.TautulliRefreshInterval.String())
+	if len(hiddenLabels) > 0 {
+		logger.Info("Hidden session labels", "labels", hiddenLabels)
+	}
 	logger.Info("HTTP server listening", "host", cfg.ListenHost, "port", cfg.ListenPort)
 
 	// Start server in goroutine

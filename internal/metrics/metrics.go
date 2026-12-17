@@ -3,9 +3,11 @@ package metrics
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -92,8 +94,38 @@ var (
 	sessionBandwidthKbps = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: MetricSessionBandwidthKbps,
 		Help: "Live bandwidth of a single active stream, in Kbps. One time series per currently active session; use `sum by (user)`, `sum by (transcode_decision)`, etc. to break it down.",
-	}, []string{"session_key", "user", "player", "product", "platform", "transcode_decision", "state", "location", "media_type", "title", "ip_address"})
+	}, SessionLabelNames)
 )
+
+// SessionLabelNames are the labels of tautulli_session_bandwidth_kbps.
+var SessionLabelNames = []string{"session_key", "user", "player", "product", "platform", "transcode_decision", "state", "location", "media_type", "title", "ip_address"}
+
+// hiddenSessionLabels holds the session labels whose value is blanked.
+var (
+	hiddenSessionLabelsMu sync.RWMutex
+	hiddenSessionLabels   = map[string]bool{}
+)
+
+// SetHiddenSessionLabels blanks the value of the given session labels (for
+// example ip_address or title, for privacy or to limit cardinality). The label
+// names stay on the metric with an empty value, which PromQL treats like an
+// absent label. session_key cannot be hidden: it keeps series unique. Names
+// that are not hideable are ignored and returned so the caller can report them.
+func SetHiddenSessionLabels(names []string) (ignored []string) {
+	hidden := map[string]bool{}
+	for _, name := range names {
+		if name == "session_key" || !slices.Contains(SessionLabelNames, name) {
+			ignored = append(ignored, name)
+			continue
+		}
+		hidden[name] = true
+	}
+
+	hiddenSessionLabelsMu.Lock()
+	hiddenSessionLabels = hidden
+	hiddenSessionLabelsMu.Unlock()
+	return ignored
+}
 
 // init registers metrics with Prometheus
 func init() {
@@ -220,7 +252,7 @@ func labelValue(value interface{}) string {
 
 // sessionLabels extracts labels for a session
 func sessionLabels(session client.Session) prometheus.Labels {
-	return prometheus.Labels{
+	labels := prometheus.Labels{
 		"session_key":        labelValue(session.SessionKey),
 		"user":               session.User,
 		"player":             session.Player,
@@ -233,6 +265,13 @@ func sessionLabels(session client.Session) prometheus.Labels {
 		"title":              sessionTitle(session),
 		"ip_address":         session.IpAddress,
 	}
+
+	hiddenSessionLabelsMu.RLock()
+	defer hiddenSessionLabelsMu.RUnlock()
+	for name := range hiddenSessionLabels {
+		labels[name] = ""
+	}
+	return labels
 }
 
 // StartAutoRefresh polls Tautulli in the background at the given interval and
@@ -247,7 +286,7 @@ func StartAutoRefresh(ctx context.Context, c *client.TautulliClient, interval ti
 	defer ticker.Stop()
 
 	for {
-		RefreshMetrics(c)
+		RefreshMetrics(ctx, c)
 
 		select {
 		case <-ctx.Done():
@@ -259,23 +298,30 @@ func StartAutoRefresh(ctx context.Context, c *client.TautulliClient, interval ti
 
 // RefreshMetrics performs a single scrape of the Tautulli API and updates all
 // metrics in the registry. It is called by StartAutoRefresh, not by the HTTP
-// handler: /metrics always serves the latest cached values.
-func RefreshMetrics(client *client.TautulliClient) {
+// handler: /metrics always serves the latest cached values. Cancelling ctx
+// (e.g. on shutdown) aborts the in-flight request to Tautulli.
+func RefreshMetrics(ctx context.Context, client *client.TautulliClient) {
 	start := time.Now()
 	defer func() {
 		scrapeDurationSeconds.Observe(time.Since(start).Seconds())
 		lastScrapeTimestamp.Set(float64(time.Now().Unix()))
 	}()
 
-	activity, err := client.GetActivity(context.Background())
+	activity, err := client.GetActivity(ctx)
 	if err != nil {
-		log.Printf("Failed to fetch activity from Tautulli: %v", err)
+		if ctx.Err() != nil {
+			// Shutting down: not a Tautulli failure, keep the metrics as they are
+			slog.Debug("Tautulli scrape cancelled", "error", err)
+			return
+		}
+		slog.Error("Failed to fetch activity from Tautulli", "error", err)
 		up.Set(0)
 		scrapeErrorsTotal.Inc()
 		return
 	}
 
 	up.Set(1)
+	slog.Debug("Tautulli scrape succeeded", "streams", asInt(activity.StreamCount, 0), "sessions", len(activity.Sessions))
 	streamCount.Set(float64(asInt(activity.StreamCount, 0)))
 	streamCountTranscode.Set(float64(asInt(activity.StreamCountTranscode, 0)))
 	streamCountDirectPlay.Set(float64(asInt(activity.StreamCountDirectPlay, 0)))
@@ -288,7 +334,6 @@ func RefreshMetrics(client *client.TautulliClient) {
 	sessionBandwidthKbps.Reset()
 	for _, session := range activity.Sessions {
 		labels := sessionLabels(session)
-		bandwidth := asInt(session.Bandwidth, 0)
-		sessionBandwidthKbps.With(labels).Set(float64(bandwidth))
+		sessionBandwidthKbps.With(labels).Set(asFloat64(session.Bandwidth, 0))
 	}
 }
