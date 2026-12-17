@@ -82,7 +82,7 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 
 // probePaths are hit by Prometheus and health probes every few seconds; their
 // requests are logged at debug level so they only show up with LOG_LEVEL=debug.
-var probePaths = []string{"/metrics", "/health"}
+var probePaths = []string{"/metrics", "/health", "/ready"}
 
 // accessLog logs each HTTP request through logger, so the access log follows
 // LOG_LEVEL and LOG_FORMAT like every other log line.
@@ -165,20 +165,76 @@ func RootHandler(w http.ResponseWriter, _ *http.Request) {
 		"service":      "tautulli-exporter",
 		"metrics_path": "/metrics",
 		"health_path":  "/health",
+		"ready_path":   "/ready",
 	})
 }
 
+// readyMaxAge is how old the last successful scrape may be for /ready to
+// answer 200: three refresh intervals, and never less than one interval plus
+// the API timeout, so a single slow scrape does not flip readiness.
+func readyMaxAge(interval, timeout time.Duration) time.Duration {
+	return max(3*interval, interval+timeout)
+}
+
+// readyResponse is the body of /ready. Timestamps are null until the first
+// scrape (or success).
+type readyResponse struct {
+	Status      string     `json:"status"`
+	LastScrape  *time.Time `json:"last_scrape"`
+	LastSuccess *time.Time `json:"last_success"`
+	Error       string     `json:"error,omitempty"`
+}
+
+// readyHandler answers 200 when the last scrape of Tautulli succeeded and is
+// younger than maxAge, 503 otherwise (no scrape yet, failed or stale scrape).
+// status and now are injected for tests.
+func readyHandler(status func() metrics.ScrapeStatus, now func() time.Time, maxAge time.Duration) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		s := status()
+		body := readyResponse{
+			Status:      "ready",
+			LastScrape:  timeOrNil(s.LastScrape),
+			LastSuccess: timeOrNil(s.LastSuccess),
+			Error:       s.LastError,
+		}
+		code := http.StatusOK
+		if !s.Ready(now(), maxAge) {
+			body.Status = "not_ready"
+			code = http.StatusServiceUnavailable
+			switch {
+			case body.Error != "":
+			case s.LastScrape.IsZero():
+				body.Error = "no scrape of Tautulli completed yet"
+			default:
+				body.Error = fmt.Sprintf("last successful scrape is older than %s", maxAge)
+			}
+		}
+		writeJSON(w, code, body)
+	}
+}
+
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	t = t.UTC().Truncate(time.Second)
+	return &t
+}
+
 // newRouter builds the HTTP handler with all routes; requests are logged
-// through logger. GET routes also answer HEAD; unknown paths get a 404 and
-// other methods a 405.
-func newRouter(logger *slog.Logger) http.Handler {
+// through logger. ready serves /ready (see readyHandler). GET routes also
+// answer HEAD; unknown paths get a 404 and other methods a 405.
+func newRouter(logger *slog.Logger, ready http.Handler) http.Handler {
 	mux := http.NewServeMux()
 
 	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
 	mux.Handle("GET /metrics", promhttp.Handler())
 
-	// Health endpoint
+	// Liveness: the process is up
 	mux.HandleFunc("GET /health", HealthCheckHandler)
+
+	// Readiness: the last scrape of Tautulli succeeded recently
+	mux.Handle("GET /ready", ready)
 
 	// Root endpoint ({$} matches "/" only, not every path)
 	mux.HandleFunc("GET /{$}", RootHandler)
@@ -186,7 +242,77 @@ func newRouter(logger *slog.Logger) http.Handler {
 	return accessLog(logger, recoverPanics(logger, mux))
 }
 
+// healthcheckTimeout bounds the whole healthcheck request.
+const healthcheckTimeout = 3 * time.Second
+
+// healthcheckURL is the URL the healthcheck subcommand probes: /health on the
+// exporter's own port, or /ready with ready set. A wildcard (or empty)
+// LISTEN_HOST is reached through the loopback address.
+func healthcheckURL(listenHost string, listenPort int, ready bool) string {
+	host := listenHost
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	path := "/health"
+	if ready {
+		path = "/ready"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(listenPort)) + path
+}
+
+// runHealthcheck implements "tautulli-exporter healthcheck [--ready]", used by
+// the Docker HEALTHCHECK since the distroless image has no shell, curl or
+// wget. It returns the process exit code: 0 on a 200 answer, 1 otherwise.
+func runHealthcheck(args []string, stderr io.Writer) int {
+	ready := false
+	for _, arg := range args {
+		switch arg {
+		case "--ready", "-ready":
+			ready = true
+		default:
+			_, _ = fmt.Fprintf(stderr, "usage: tautulli-exporter healthcheck [--ready]\n")
+			return 2
+		}
+	}
+
+	// Only LISTEN_HOST and LISTEN_PORT are used: config warnings are not
+	// repeated on every probe.
+	cfg := config.LoadConfig(Version)
+	target := healthcheckURL(cfg.ListenHost, cfg.ListenPort, ready)
+	if err := probe(target, healthcheckTimeout); err != nil {
+		_, _ = fmt.Fprintf(stderr, "healthcheck failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// probe GETs target and fails unless it answers 200 within timeout.
+func probe(target string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	// The exporter is local: never go through an HTTP(S)_PROXY from the environment
+	httpClient := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: status %d", target, resp.StatusCode)
+	}
+	return nil
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(runHealthcheck(os.Args[2:], os.Stderr))
+	}
+
 	// Load configuration
 	cfg := config.LoadConfig(Version)
 
@@ -240,7 +366,8 @@ func main() {
 	})
 
 	// HTTP routes
-	router := newRouter(logger)
+	maxAge := readyMaxAge(cfg.TautulliRefreshInterval, cfg.TautulliTimeout)
+	router := newRouter(logger, readyHandler(metrics.LastScrapeStatus, time.Now, maxAge))
 
 	// Handle graceful shutdown: cancelling this context stops the refresh loop
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -251,11 +378,13 @@ func main() {
 
 	// Background refresh loop keeps the Prometheus registry up to date
 	go metrics.StartAutoRefresh(ctx, tautulliClient, cfg.TautulliRefreshInterval)
+	go metrics.StartLibraryRefresh(ctx, tautulliClient, cfg.TautulliLibraryRefreshInterval)
 
 	logger.Info("Thanks to use Tautulli Exporter!", "repository", "https://github.com/mainmain-rl/tautulli-exporter")
 	logger.Info("Starting tautulli-exporter", "version", cfg.Version)
 	logger.Info("Tautulli instance target", "url", cfg.TautulliURL)
-	logger.Info("Tautulli refresh interval", "interval", cfg.TautulliRefreshInterval.String())
+	logger.Info("Tautulli refresh interval", "interval", cfg.TautulliRefreshInterval.String(),
+		"library_interval", cfg.TautulliLibraryRefreshInterval.String())
 	if len(hiddenLabels) > 0 {
 		logger.Info("Hidden session labels", "labels", hiddenLabels)
 	}

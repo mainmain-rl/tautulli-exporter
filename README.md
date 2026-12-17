@@ -4,14 +4,14 @@
 
 [![Pre-commit Checks](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/pre-commit.yaml/badge.svg)](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/pre-commit.yaml)[![Tag release](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_tag.yaml/badge.svg)](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_tag.yaml)[![Dev release](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_dev.yaml/badge.svg)](https://github.com/mainmain-rl/tautulli-exporter/actions/workflows/build_and_push_dev.yaml)
 
-A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It calls Tautulli's `get_activity` API and exposes current Plex streaming activity (stream counts by type, bandwidth usage) as Prometheus metrics.
+A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It calls Tautulli's API and exposes current Plex streaming activity (stream counts by type, bandwidth usage, `get_activity`), the Plex server status (`server_status`) and library sizes (`get_libraries`) as Prometheus metrics.
 
 ## Features
 
 - **Lightweight**: Written in Go for minimal resource usage
 - **Fast**: Efficient HTTP client and Prometheus metrics handling
 - **Container-friendly**: Easy to deploy in Docker/Kubernetes
-- **Health checks**: Built-in `/health` endpoint for monitoring
+- **Health checks**: `/health` (liveness: the process is up) and `/ready` (readiness: the last scrape of Tautulli succeeded recently)
 - **Environment-based configuration**: All settings via environment variables
 - **Grafana Dashboard**: A functional [Grafana Dashboard](grafana-dashboard.json)
 
@@ -29,11 +29,16 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 | `tautulli_bandwidth_lan_kbps` | gauge | Bandwidth used by LAN streams, in Kbps |
 | `tautulli_bandwidth_wan_kbps` | gauge | Bandwidth used by WAN streams, in Kbps |
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
-| `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
+| `tautulli_scrape_errors_total` | counter | Failed calls to the Tautulli API, by `cmd` (`get_activity`, `server_status`, `get_libraries`) |
 | `tautulli_session_bandwidth_kbps` | gauge | Bandwidth by session (one time series per active session) |
 | `tautulli_user_stream_count` | gauge | Active streams per user (`user` label); not exported when `user` is in `TAUTULLI_HIDE_SESSION_LABELS` |
 | `tautulli_user_bandwidth_kbps` | gauge | Bandwidth of all active streams of a user, in Kbps; same rule |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
+| `tautulli_last_success_timestamp_seconds` | gauge | Unix timestamp of the last successful scrape (0 until the first one) |
+| `tautulli_plex_server_up` | gauge | 1 if Tautulli is connected to the Plex Media Server (`server_status`, polled with `get_activity`), 0 otherwise |
+| `tautulli_library_items` | gauge | Items per Plex library; labels `section_id`, `library`, `section_type` (`get_libraries`, every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`) |
+| `tautulli_library_parent_items` | gauge | Seasons (show), albums (artist) or photos (photo) per library; same labels, only for those types |
+| `tautulli_library_child_items` | gauge | Episodes (show), tracks (artist) or videos (photo) per library; same labels, only for those types |
 
 ## Configuration
 
@@ -48,11 +53,20 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_VERIFY_SSL` | `true` | Set to `false` for self-signed HTTPS |
 | `TAUTULLI_CA_FILE` | `""` | PEM file of CA certificates to trust for Tautulli's HTTPS, on top of the system ones (safer than `TAUTULLI_VERIFY_SSL=false`) |
 | `TAUTULLI_REFRESH_INTERVAL` | `30` | Background poll interval, in seconds or as a duration (values are cached and served on `/metrics`) |
+| `TAUTULLI_LIBRARY_REFRESH_INTERVAL` | `10m` | Poll interval of the library counts (`get_libraries`), seconds or a duration. A failure there never changes `tautulli_up` |
 | `TAUTULLI_HIDE_SESSION_LABELS` | `""` | Comma-separated labels of `tautulli_session_bandwidth_kbps` to blank, e.g. `ip_address,title` (privacy, fewer series) |
 | `LISTEN_PORT` | `9105` | Port the exporter listens on |
 | `LISTEN_HOST` | `0.0.0.0` | Host the exporter binds to |
 | `LOG_LEVEL` | `info` | Logging level (debug, info, warn, error) |
 | `LOG_FORMAT` | `text` | Log format: `text` (logfmt-style) or `json` (Loki, ELK…); the HTTP access log follows it |
+
+## Endpoints
+
+| Path | Description |
+|---|---|
+| `/metrics` | Prometheus metrics (latest cached values; a scrape never calls Tautulli) |
+| `/health` | **Liveness**: always `200` while the process runs |
+| `/ready` | **Readiness**: `200` when the last scrape of Tautulli succeeded and is recent, `503` otherwise (no scrape yet, failure, or a success older than 3 × `TAUTULLI_REFRESH_INTERVAL`, at least interval + `TAUTULLI_TIMEOUT`). The JSON body gives `status`, `last_scrape`, `last_success` and `error` |
 
 ## Running with Docker
 
@@ -62,6 +76,8 @@ docker run -p 9105:9105 \
   -e TAUTULLI_APIKEY=your-api-key \
   ghcr.io/mainmain-rl/tautulli-exporter:latest
 ```
+
+The image is based on [distroless `static`](https://github.com/GoogleContainerTools/distroless) (no shell or package manager, CA certificates included) and runs as the numeric non-root user `65532`. Its Docker `HEALTHCHECK` runs the binary itself: `tautulli-exporter healthcheck` GETs `/health` on `LISTEN_PORT` and exits 0 or 1 (`healthcheck --ready` probes `/ready` instead, e.g. in a Compose `healthcheck:` override).
 
 ### Verifying the image signature
 
@@ -96,7 +112,7 @@ Each image also carries an SBOM and a SLSA provenance attestation.
           name: tautulli-exporter
           key: apikey
   readinessProbe:
-    httpGet: { path: /health, port: 9105 }
+    httpGet: { path: /ready, port: 9105 }
   livenessProbe:
     httpGet: { path: /health, port: 9105 }
 ```

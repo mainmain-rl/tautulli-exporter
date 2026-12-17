@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Minimal fake Tautulli API for the end-to-end test of the exporter image.
 
-Serves a fixed get_activity response on /api/v2, and an API error when the
-apikey or cmd is wrong, so the test also checks the exporter's query string.
+Serves fixed get_activity, get_libraries and server_status responses on
+/api/v2, and an API error (HTTP 400, like Tautulli) when the apikey or cmd is
+wrong, so the test also checks the exporter's query string.
 
 Usage: fake_tautulli.py <port> <apikey>
 """
@@ -67,6 +68,27 @@ ACTIVITY = {
     ],
 }
 
+# Shapes from Tautulli's get_libraries: counts are strings, parent/child counts
+# only exist for show, artist and photo libraries.
+LIBRARIES = [
+    {"section_id": "1", "section_name": "Movies", "section_type": "movie", "count": "1234", "is_active": 1},
+    {
+        "section_id": "2",
+        "section_name": "TV Shows",
+        "section_type": "show",
+        "count": "62",
+        "parent_count": "240",
+        "child_count": "3745",
+        "is_active": 1,
+    },
+]
+
+COMMANDS = {
+    "get_activity": ACTIVITY,
+    "get_libraries": LIBRARIES,
+    "server_status": {"connected": True},
+}
+
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 (http.server naming)
@@ -75,12 +97,15 @@ class Handler(BaseHTTPRequestHandler):
         if url.path != "/api/v2":
             self.send_error(404)
             return
-        if query.get("apikey") != [API_KEY] or query.get("cmd") != ["get_activity"]:
+        cmd = query.get("cmd", [""])[0]
+        if query.get("apikey") != [API_KEY] or cmd not in COMMANDS:
+            status = 400
             body = {"response": {"result": "error", "message": "Invalid apikey or cmd", "data": {}}}
         else:
-            body = {"response": {"result": "success", "message": None, "data": ACTIVITY}}
+            status = 200
+            body = {"response": {"result": "success", "message": None, "data": COMMANDS[cmd]}}
         payload = json.dumps(body).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()

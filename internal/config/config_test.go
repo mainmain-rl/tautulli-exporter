@@ -23,7 +23,7 @@ func testLoadConfigDefaults(t *testing.T) {
 	// Clear the environment so defaults apply (t.Setenv restores it afterwards).
 	for _, key := range []string{
 		"TAUTULLI_URL", "TAUTULLI_APIKEY", "TAUTULLI_BASE_PATH",
-		"TAUTULLI_TIMEOUT", "TAUTULLI_VERIFY_SSL", "TAUTULLI_CA_FILE", "TAUTULLI_REFRESH_INTERVAL",
+		"TAUTULLI_TIMEOUT", "TAUTULLI_VERIFY_SSL", "TAUTULLI_CA_FILE", "TAUTULLI_REFRESH_INTERVAL", "TAUTULLI_LIBRARY_REFRESH_INTERVAL",
 		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL", "TAUTULLI_HIDE_SESSION_LABELS",
 		"LOG_FORMAT",
 	} {
@@ -48,6 +48,9 @@ func testLoadConfigDefaults(t *testing.T) {
 	}
 	if cfg.TautulliRefreshInterval != 30*time.Second {
 		t.Errorf("Expected 30s refresh interval, got %v", cfg.TautulliRefreshInterval)
+	}
+	if cfg.TautulliLibraryRefreshInterval != 10*time.Minute {
+		t.Errorf("Expected 10m library refresh interval, got %v", cfg.TautulliLibraryRefreshInterval)
 	}
 	if cfg.ListenHost != "0.0.0.0" {
 		t.Errorf("Expected default listen host, got %q", cfg.ListenHost)
@@ -84,6 +87,7 @@ func testLoadConfigOverrides(t *testing.T) {
 	t.Setenv("TAUTULLI_VERIFY_SSL", "false")
 	t.Setenv("TAUTULLI_CA_FILE", " /certs/ca.pem ")
 	t.Setenv("TAUTULLI_REFRESH_INTERVAL", "60")
+	t.Setenv("TAUTULLI_LIBRARY_REFRESH_INTERVAL", "1h")
 	t.Setenv("LISTEN_HOST", "127.0.0.1")
 	t.Setenv("LISTEN_PORT", "19105")
 	t.Setenv("LOG_LEVEL", "debug")
@@ -112,6 +116,9 @@ func testLoadConfigOverrides(t *testing.T) {
 	}
 	if cfg.TautulliRefreshInterval != 60*time.Second {
 		t.Errorf("Expected 60s refresh interval, got %v", cfg.TautulliRefreshInterval)
+	}
+	if cfg.TautulliLibraryRefreshInterval != time.Hour {
+		t.Errorf("Expected 1h library refresh interval, got %v", cfg.TautulliLibraryRefreshInterval)
 	}
 	if cfg.ListenHost != "127.0.0.1" {
 		t.Errorf("Expected overridden listen host, got %q", cfg.ListenHost)
