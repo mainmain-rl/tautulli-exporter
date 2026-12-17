@@ -13,7 +13,7 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 - **Container-friendly**: Easy to deploy in Docker/Kubernetes
 - **Health checks**: `/health` (liveness: the process is up) and `/ready` (readiness: the last scrape of Tautulli succeeded recently)
 - **Environment-based configuration**: All settings via environment variables
-- **Grafana Dashboard**: A functional [Grafana Dashboard](grafana-dashboard.json)
+- **Grafana Dashboard**: A functional [Grafana Dashboard](grafana-dashboard.json) (v2 schema, Grafana 12+): streams, bandwidth, sessions, libraries, data freshness and Plex server status; CI checks that every metric it queries exists
 
 ## Metrics Exposed
 

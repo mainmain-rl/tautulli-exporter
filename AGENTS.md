@@ -274,8 +274,11 @@ spec:
 
 ## Grafana Dashboard
 
-A functional dashboard is provided in [`grafana-dashboard.json`](grafana-dashboard.json).
-Import it into Grafana to visualize the metrics.
+A functional dashboard is provided in [`grafana-dashboard.json`](grafana-dashboard.json), in the Grafana **v2 dashboard schema** (`dashboard.grafana.app/v2`: `elements` + `layout`; Grafana 12+). Import it into Grafana to visualize the metrics.
+
+- Rows: Overview, Streams & bandwidth, Who's streaming, Libraries, Exporter health (data age = `time() - tautulli_last_success_timestamp_seconds`, red above 60s = 2 × the default refresh interval; last successful scrape; Plex server; scrape duration; errors by `cmd`).
+- Transformations must use the v2 shape `{"kind": "Transformation", "group": "<id>", "spec": {"options": {…}}}`: Grafana silently drops any other shape.
+- `test/dashboard/check_dashboard.py` (pre-commit hook `grafana-dashboard`, so CI) fails on invalid JSON, a panel missing from the layout, a malformed transformation or a query on an unknown metric. Run it after renaming or removing a metric.
 
 ### Docker Compose example (`examples/docker-compose/`)
 
@@ -353,6 +356,7 @@ Run `pre-commit run --all-files` before committing:
 | `go-fumpt` | Format Go code (gofumpt with strict rules) |
 | `go-test` | Run all tests (`go test ./...`) |
 | `go-lint` | Lint Go code (golangci-lint, excluding tests) |
+| `grafana-dashboard` | `test/dashboard/check_dashboard.py`: the dashboard parses, its v2 layout and transformations are well-formed, and every `tautulli_*` metric it queries is defined in `internal/metrics/*.go` |
 
 ## File Structure
 
@@ -379,6 +383,7 @@ grafana-dashboard.json                # Grafana dashboard (optional)
 release-please-config.json                 # Release Please config
 .release-please-manifest.json              # Current released version
 test/e2e/run.sh                            # End-to-end test of an image (fake Tautulli)
+test/dashboard/check_dashboard.py          # Grafana dashboard check (pre-commit)
 test/e2e/fake_tautulli.py                  # Fake Tautulli API used by run.sh
 examples/docker-compose/                   # Exporter-only Compose example (README, .env.example)
 ```

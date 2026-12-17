@@ -28,3 +28,9 @@ repos:
         language: system
         types: [go]
         pass_filenames: false
+      - id: grafana-dashboard
+        name: Grafana dashboard (valid JSON, known metrics)
+        entry: python test/dashboard/check_dashboard.py
+        language: python
+        files: ^(grafana-dashboard\.json|internal/metrics/.*\.go|test/dashboard/.*)$
+        pass_filenames: false
