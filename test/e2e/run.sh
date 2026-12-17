@@ -40,6 +40,7 @@ docker run -d --name "$CONTAINER" --platform "$PLATFORM" --network host \
   -e TAUTULLI_REFRESH_INTERVAL=2s \
   -e TAUTULLI_HIDE_SESSION_LABELS=ip_address \
   -e LISTEN_PORT="$EXPORTER_PORT" \
+  --health-interval 2s --health-start-period 30s \
   "$IMAGE" >/dev/null
 
 # Emulated platforms (QEMU) start slowly: wait up to 60s for /health
@@ -102,6 +103,15 @@ expect_line 'tautulli_user_stream_count{user="bob"} 1'
 expect_line 'tautulli_user_stream_count{user="carol"} 1'
 expect_line 'tautulli_user_bandwidth_kbps{user="bob"} 2000.5'
 if grep -q 'ip_address="[^"]' <<<"$metrics"; then fail "ip_address should be blanked (TAUTULLI_HIDE_SESSION_LABELS)"; else pass "ip_address blanked"; fi
+
+# Docker HEALTHCHECK (the image's own "healthcheck" subcommand, run every 2s here)
+health_status=""
+for _ in $(seq 1 30); do
+  health_status="$(docker inspect --format '{{.State.Health.Status}}' "$CONTAINER")"
+  if [[ "$health_status" == "healthy" ]]; then break; fi
+  sleep 1
+done
+if [[ "$health_status" == "healthy" ]]; then pass "Docker health status is healthy"; else fail "Docker health status: expected healthy, got ${health_status:-none}"; fi
 
 # get_ready sets ready_code and ready_body from GET /ready
 get_ready() {

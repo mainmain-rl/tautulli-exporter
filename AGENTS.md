@@ -149,6 +149,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - **Caller:** `main()` in a goroutine
 
 ### `main()`
+- `tautulli-exporter healthcheck [--ready]` (`runHealthcheck`): GETs `/health` (or `/ready`) on `LISTEN_HOST`/`LISTEN_PORT` (wildcard host → `127.0.0.1`) and exits 0 on 200, 1 otherwise. Used by the Docker `HEALTHCHECK`, since the distroless image has no shell, curl or wget
 - Loads config from env vars
 - Validates `TAUTULLI_APIKEY` (required)
 - Starts the background auto-refresh loop
@@ -166,7 +167,7 @@ Run everything with `go test -race ./...` (CI also collects coverage). Unit test
 | `internal/client` | Config passthrough; `GetActivity` against `httptest` servers: success, `"result": "error"`, timeout; API key escaped in the URL and redacted from errors |
 | `internal/config` | Defaults, overrides, invalid values falling back to the default with a warning (numbers, durations, ports, booleans) |
 | `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels; scrape status and readiness |
-| `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, routes (`/`, `/health`, `/ready`, `/metrics`, 404), `/ready` (fresh success → 200; failure, stale success, no scrape yet → 503), probes skipped in the access log |
+| `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, `healthcheck` subcommand (URL, exit codes, timeout), routes (`/`, `/health`, `/ready`, `/metrics`, 404), `/ready` (fresh success → 200; failure, stale success, no scrape yet → 503), probes skipped in the access log |
 
 Name new tests after the behaviour they check and keep them next to the code (`*_test.go` in the same package).
 
@@ -175,6 +176,7 @@ Name new tests after the behaviour they check and keep them next to the code (`*
 `test/e2e/run.sh <image> [platform] [expected-version]` starts `fake_tautulli.py` (3 fixed sessions, API key `e2e-secret-key`) and the exporter image (host network), then checks:
 - `/health`, `/` and `/metrics`;
 - every metric value derived from the fixture;
+- the Docker health status turns `healthy` (image `HEALTHCHECK`, run every 2s);
 - `/ready` answers 200, then 503 once the fake Tautulli is stopped (while `/health` stays 200);
 - that the API key never appears in the logs.
 
@@ -210,6 +212,8 @@ prometheus.MustRegister(gaugeVec)
 ## Deployment
 
 ### Docker
+
+The runtime image is `gcr.io/distroless/static-debian13:nonroot` (pinned by digest, bumped by Dependabot): no shell, CA certificates included, runs as UID `65532`. `HEALTHCHECK` runs `/app/tautulli-exporter healthcheck`.
 
 ```bash
 docker run -p 9105:9105 \

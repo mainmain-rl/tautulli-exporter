@@ -72,6 +72,8 @@ docker run -p 9105:9105 \
   ghcr.io/mainmain-rl/tautulli-exporter:latest
 ```
 
+The image is based on [distroless `static`](https://github.com/GoogleContainerTools/distroless) (no shell or package manager, CA certificates included) and runs as the numeric non-root user `65532`. Its Docker `HEALTHCHECK` runs the binary itself: `tautulli-exporter healthcheck` GETs `/health` on `LISTEN_PORT` and exits 0 or 1 (`healthcheck --ready` probes `/ready` instead, e.g. in a Compose `healthcheck:` override).
+
 ### Docker Compose
 
 [`examples/docker-compose/`](examples/docker-compose/) runs the exporter against your existing Tautulli: set `TAUTULLI_URL` and `TAUTULLI_APIKEY` in `.env`, then `docker compose up -d`.
