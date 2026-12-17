@@ -63,6 +63,10 @@ docker run -p 9105:9105 \
   ghcr.io/mainmain-rl/tautulli-exporter:latest
 ```
 
+### Docker Compose
+
+[`examples/docker-compose/`](examples/docker-compose/) runs the exporter against your existing Tautulli: set `TAUTULLI_URL` and `TAUTULLI_APIKEY` in `.env`, then `docker compose up -d`.
+
 ## Kubernetes Deployment (Sidecar)
 
 ```yaml

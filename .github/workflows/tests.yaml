@@ -123,3 +123,19 @@ jobs:
 
       - name: End-to-end test of the image (fake Tautulli)
         run: test/e2e/run.sh tautulli-exporter:ci linux/amd64 "ci-${GITHUB_SHA}"
+
+  compose-example:
+    name: Docker Compose example (config check)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/docker-compose
+    env:
+      TAUTULLI_URL: http://tautulli.invalid:8181
+      TAUTULLI_APIKEY: ci-placeholder
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Validate docker-compose.yml
+        run: docker compose config --quiet

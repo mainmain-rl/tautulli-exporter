@@ -1,0 +1,26 @@
+# tautulli-exporter, pointed at an existing Tautulli.
+#
+#   cp .env.example .env   # set TAUTULLI_URL and TAUTULLI_APIKEY
+#   docker compose up -d
+#
+# Metrics: http://localhost:9105/metrics
+name: tautulli-exporter
+
+services:
+  tautulli-exporter:
+    image: ghcr.io/mainmain-rl/tautulli-exporter:${EXPORTER_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      TAUTULLI_URL: ${TAUTULLI_URL:?set TAUTULLI_URL in .env}
+      TAUTULLI_APIKEY: ${TAUTULLI_APIKEY:?set TAUTULLI_APIKEY in .env}
+      TAUTULLI_BASE_PATH: ${TAUTULLI_BASE_PATH:-}
+      TAUTULLI_VERIFY_SSL: ${TAUTULLI_VERIFY_SSL:-true}
+      TAUTULLI_REFRESH_INTERVAL: ${TAUTULLI_REFRESH_INTERVAL:-30}
+      TAUTULLI_HIDE_SESSION_LABELS: ${TAUTULLI_HIDE_SESSION_LABELS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+    extra_hosts:
+      # lets TAUTULLI_URL=http://host.docker.internal:8181 reach a Tautulli on the Docker host, Linux included
+      - host.docker.internal:host-gateway
+    ports:
+      - "${EXPORTER_PORT:-9105}:9105"
