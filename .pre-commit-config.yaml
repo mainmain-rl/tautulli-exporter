@@ -24,7 +24,7 @@ repos:
         pass_filenames: false
       - id: go-lint
         name: Go Lint
-        entry: golangci-lint run --tests=false ./...
+        entry: golangci-lint run ./...
         language: system
         types: [go]
         pass_filenames: false

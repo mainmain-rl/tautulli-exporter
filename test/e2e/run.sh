@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # End-to-end test of a published (or locally built) exporter image.
 #
-# Starts a fake Tautulli, runs the image against it and checks /health and
-# /metrics. Used by the Release workflow on each release candidate, for every
+# Starts a fake Tautulli, runs the image against it and checks /health,
+# /ready and /metrics, then stops the fake Tautulli and checks that /ready
+# turns 503. Used by the Release workflow on each release candidate, for every
 # platform, before it can be promoted.
 #
 # Usage: test/e2e/run.sh <image> [platform] [expected-version]
@@ -39,6 +40,7 @@ docker run -d --name "$CONTAINER" --platform "$PLATFORM" --network host \
   -e TAUTULLI_REFRESH_INTERVAL=2s \
   -e TAUTULLI_HIDE_SESSION_LABELS=ip_address \
   -e LISTEN_PORT="$EXPORTER_PORT" \
+  --health-interval 2s --health-start-period 30s \
   "$IMAGE" >/dev/null
 
 # Emulated platforms (QEMU) start slowly: wait up to 60s for /health
@@ -62,11 +64,11 @@ if [[ -n "$EXPECTED_VERSION" ]]; then
   fi
 fi
 
-# Wait for a successful scrape of the fake Tautulli
+# Wait for a successful scrape of the fake Tautulli (activity and libraries)
 metrics=""
 for _ in $(seq 1 30); do
   metrics="$(curl -fsS "http://127.0.0.1:${EXPORTER_PORT}/metrics")"
-  if grep -qx 'tautulli_up 1' <<<"$metrics"; then break; fi
+  if grep -qx 'tautulli_up 1' <<<"$metrics" && grep -q '^tautulli_library_items{' <<<"$metrics"; then break; fi
   sleep 1
 done
 
@@ -85,9 +87,18 @@ expect_line 'tautulli_stream_count_direct_stream 1'
 expect_line 'tautulli_bandwidth_total_kbps 12000'
 expect_line 'tautulli_bandwidth_lan_kbps 2000'
 expect_line 'tautulli_bandwidth_wan_kbps 10000'
-expect_line 'tautulli_scrape_errors_total 0'
+expect_line 'tautulli_scrape_errors_total{cmd="get_activity"} 0'
+expect_line 'tautulli_scrape_errors_total{cmd="server_status"} 0'
+expect_line 'tautulli_scrape_errors_total{cmd="get_libraries"} 0'
+expect_line 'tautulli_plex_server_up 1'
+expect_line 'tautulli_library_items{library="Movies",section_id="1",section_type="movie"} 1234'
+expect_line 'tautulli_library_items{library="TV Shows",section_id="2",section_type="show"} 62'
+expect_line 'tautulli_library_parent_items{library="TV Shows",section_id="2",section_type="show"} 240'
+expect_line 'tautulli_library_child_items{library="TV Shows",section_id="2",section_type="show"} 3745'
+if grep -q '^tautulli_library_parent_items{library="Movies"' <<<"$metrics"; then fail "a movie library has no parent items"; else pass "no parent items for a movie library"; fi
 expect_match '^tautulli_scrape_duration_seconds_count [1-9]' 'scrape duration histogram observed'
 expect_match '^tautulli_last_scrape_timestamp_seconds [0-9.e+]+$' 'last scrape timestamp set'
+expect_match '^tautulli_last_success_timestamp_seconds [1-9][0-9.e+]+$' 'last success timestamp set'
 expect_match "^tautulli_exporter_build_info\\{.*version=\"${EXPECTED_VERSION:-[^\"]+}\".*\\} 1$" 'build_info exposes the version'
 
 sessions="$(grep -c '^tautulli_session_bandwidth_kbps{' <<<"$metrics" || true)"
@@ -100,6 +111,51 @@ expect_line 'tautulli_user_stream_count{user="bob"} 1'
 expect_line 'tautulli_user_stream_count{user="carol"} 1'
 expect_line 'tautulli_user_bandwidth_kbps{user="bob"} 2000.5'
 if grep -q 'ip_address="[^"]' <<<"$metrics"; then fail "ip_address should be blanked (TAUTULLI_HIDE_SESSION_LABELS)"; else pass "ip_address blanked"; fi
+
+# Docker HEALTHCHECK (the image's own "healthcheck" subcommand, run every 2s here)
+health_status=""
+for _ in $(seq 1 30); do
+  health_status="$(docker inspect --format '{{.State.Health.Status}}' "$CONTAINER")"
+  if [[ "$health_status" == "healthy" ]]; then break; fi
+  sleep 1
+done
+if [[ "$health_status" == "healthy" ]]; then pass "Docker health status is healthy"; else fail "Docker health status: expected healthy, got ${health_status:-none}"; fi
+
+# get_ready sets ready_code and ready_body from GET /ready
+get_ready() {
+  local response
+  response="$(curl -s -w '\n%{http_code}' "http://127.0.0.1:${EXPORTER_PORT}/ready" || true)"
+  ready_code="${response##*$'\n'}"
+  ready_body="${response%$'\n'*}"
+}
+
+# /ready: 200 while Tautulli answers...
+get_ready
+if [[ "$ready_code" == "200" && "$ready_body" == *'"status":"ready"'* ]]; then
+  pass "/ready answers 200: $ready_body"
+else
+  fail "/ready: expected 200, got ${ready_code}: $ready_body"
+fi
+
+# ...and 503 once it is gone (next scrape fails within one refresh interval)
+kill "$FAKE_PID" 2>/dev/null || true
+wait "$FAKE_PID" 2>/dev/null || true
+FAKE_PID=""
+for _ in $(seq 1 30); do
+  get_ready
+  if [[ "$ready_code" == "503" ]]; then break; fi
+  sleep 1
+done
+if [[ "$ready_code" == "503" && "$ready_body" == *'"status":"not_ready"'* ]]; then
+  pass "/ready answers 503 once Tautulli is down: $ready_body"
+else
+  fail "/ready: expected 503 once Tautulli is down, got ${ready_code}: $ready_body"
+fi
+if curl -fsS "http://127.0.0.1:${EXPORTER_PORT}/health" >/dev/null; then
+  pass "/health still answers 200 (liveness)"
+else
+  fail "/health should keep answering while Tautulli is down"
+fi
 
 logs="$(docker logs "$CONTAINER" 2>&1)"
 if grep -qF "$API_KEY" <<<"$logs"; then fail "the API key appears in the logs"; else pass "API key absent from the logs"; fi

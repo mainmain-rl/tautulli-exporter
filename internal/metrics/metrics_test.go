@@ -411,7 +411,7 @@ func testRefreshMetricsCancelledContext(t *testing.T) {
 
 	// Start from a successful scrape
 	RefreshMetrics(context.Background(), c)
-	errorsBefore := testutil.ToFloat64(scrapeErrorsTotal)
+	errorsBefore := testutil.ToFloat64(scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -420,7 +420,7 @@ func testRefreshMetricsCancelledContext(t *testing.T) {
 	if got := testutil.ToFloat64(up); got != 1 {
 		t.Errorf("A cancelled scrape should not flip tautulli_up to 0, got %v", got)
 	}
-	if got := testutil.ToFloat64(scrapeErrorsTotal); got != errorsBefore {
+	if got := testutil.ToFloat64(scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity)); got != errorsBefore {
 		t.Errorf("A cancelled scrape should not count as an error (%v -> %v)", errorsBefore, got)
 	}
 }
@@ -497,5 +497,74 @@ tautulli_user_bandwidth_kbps{user="bob"} 250
 	refreshUserMetrics([]client.Session{{SessionKey: "3", User: "bob", Bandwidth: float64(250)}})
 	if got := testutil.CollectAndCount(userStreamCount) + testutil.CollectAndCount(userBandwidthKbps); got != 0 {
 		t.Errorf("Expected no per-user series when the user label is hidden, got %d", got)
+	}
+}
+
+func TestScrapeStatusReady(t *testing.T) {
+	withAllure(t, testScrapeStatusReady)
+}
+
+func testScrapeStatusReady(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name     string
+		status   ScrapeStatus
+		expected bool
+	}{
+		{"no scrape yet", ScrapeStatus{}, false},
+		{"fresh success", ScrapeStatus{LastScrape: now, LastSuccess: now}, true},
+		{"success at the limit", ScrapeStatus{LastScrape: now.Add(-time.Minute), LastSuccess: now.Add(-time.Minute)}, true},
+		{"stale success", ScrapeStatus{LastScrape: now.Add(-2 * time.Minute), LastSuccess: now.Add(-2 * time.Minute)}, false},
+		{"last scrape failed", ScrapeStatus{LastScrape: now, LastSuccess: now.Add(-time.Second), LastError: "boom"}, false},
+	}
+	for _, tt := range tests {
+		if got := tt.status.Ready(now, time.Minute); got != tt.expected {
+			t.Errorf("%s: expected Ready=%v, got %v", tt.name, tt.expected, got)
+		}
+	}
+}
+
+func TestRefreshMetricsRecordsScrapeStatus(t *testing.T) {
+	withAllure(t, testRefreshMetricsRecordsScrapeStatus)
+}
+
+func testRefreshMetricsRecordsScrapeStatus(t *testing.T) {
+	server := newActivityServer(t, map[string]interface{}{"stream_count": float64(0)}, nil)
+	defer server.Close()
+	ok := client.NewTautulliClient(client.Config{
+		TautulliURL: server.URL, TautulliAPIKey: "test-key", TautulliTimeout: 5 * time.Second,
+	})
+
+	before := time.Now()
+	RefreshMetrics(context.Background(), ok)
+	status := LastScrapeStatus()
+	if status.LastError != "" || status.LastSuccess.Before(before) || !status.LastScrape.Equal(status.LastSuccess) {
+		t.Fatalf("expected a recorded success, got %+v", status)
+	}
+	if got := testutil.ToFloat64(lastSuccessTimestamp); got != float64(status.LastSuccess.Unix()) {
+		t.Errorf("expected %s=%d, got %v", MetricLastSuccessTimestamp, status.LastSuccess.Unix(), got)
+	}
+
+	failing := client.NewTautulliClient(client.Config{
+		TautulliURL: "http://127.0.0.1:1", TautulliAPIKey: "secret-key", TautulliTimeout: 500 * time.Millisecond,
+	})
+	RefreshMetrics(context.Background(), failing)
+	failed := LastScrapeStatus()
+	if failed.LastError == "" || !failed.LastSuccess.Equal(status.LastSuccess) || failed.LastScrape.Before(status.LastScrape) {
+		t.Fatalf("expected a recorded failure keeping the last success, got %+v", failed)
+	}
+	if strings.Contains(failed.LastError, "secret-key") {
+		t.Errorf("the API key leaked into the scrape error: %q", failed.LastError)
+	}
+	if failed.Ready(time.Now(), time.Hour) {
+		t.Error("expected not ready after a failed scrape")
+	}
+
+	// A cancelled scrape (shutdown) changes nothing
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	RefreshMetrics(ctx, ok)
+	if got := LastScrapeStatus(); got != failed {
+		t.Errorf("expected a cancelled scrape not to be recorded, got %+v", got)
 	}
 }
