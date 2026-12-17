@@ -17,8 +17,6 @@
     { "type": "build", "section": "Build", "hidden": true }
   ],
   "packages": {
-    ".": {
-      "release-as": "2.2.0"
-    }
+    ".": {}
   }
 }
