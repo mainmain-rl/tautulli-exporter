@@ -20,6 +20,7 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 | Metric | Type | Description |
 |---|---|---|
 | `tautulli_up` | gauge | 1 if the last scrape of the Tautulli API succeeded, 0 otherwise |
+| `tautulli_exporter_build_info` | gauge | Always 1, labeled with the exporter `version`, `goversion` and `revision` |
 | `tautulli_stream_count` | gauge | Total number of active streams |
 | `tautulli_stream_count_transcode` | gauge | Streams currently being transcoded |
 | `tautulli_stream_count_direct_play` | gauge | Streams in direct play |

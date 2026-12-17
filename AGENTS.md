@@ -79,6 +79,7 @@ A lightweight Go-based Prometheus exporter for [Tautulli](https://tautulli.com/)
 | Name | Type | Description |
 |------|------|-------------|
 | `tautulli_up` | gauge | 1 if last scrape succeeded, 0 otherwise |
+| `tautulli_exporter_build_info` | gauge | Always 1; labels `version`, `goversion`, `revision` (set once at startup) |
 | `tautulli_stream_count` | gauge | Total active streams |
 | `tautulli_stream_count_transcode` | gauge | Streams currently being transcoded |
 | `tautulli_stream_count_direct_play` | gauge | Streams in direct play |

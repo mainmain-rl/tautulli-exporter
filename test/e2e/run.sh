@@ -88,6 +88,7 @@ expect_line 'tautulli_bandwidth_wan_kbps 10000'
 expect_line 'tautulli_scrape_errors_total 0'
 expect_match '^tautulli_scrape_duration_seconds_count [1-9]' 'scrape duration histogram observed'
 expect_match '^tautulli_last_scrape_timestamp_seconds [0-9.e+]+$' 'last scrape timestamp set'
+expect_match "^tautulli_exporter_build_info\\{.*version=\"${EXPECTED_VERSION:-[^\"]+}\".*\\} 1$" 'build_info exposes the version'
 
 sessions="$(grep -c '^tautulli_session_bandwidth_kbps{' <<<"$metrics" || true)"
 if [[ "$sessions" == "3" ]]; then pass "3 session series"; else fail "expected 3 session series, got $sessions"; fi
