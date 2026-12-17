@@ -63,6 +63,18 @@ docker run -p 9105:9105 \
   ghcr.io/mainmain-rl/tautulli-exporter:latest
 ```
 
+### Verifying the image signature
+
+Published images (releases, release candidates, dev branches) are signed with [cosign](https://github.com/sigstore/cosign), keyless, by this repository's GitHub Actions workflows. To verify one:
+
+```bash
+cosign verify ghcr.io/mainmain-rl/tautulli-exporter:X.Y.Z \
+  --certificate-identity-regexp 'https://github.com/mainmain-rl/tautulli-exporter/.github/workflows/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Each image also carries an SBOM and a SLSA provenance attestation.
+
 ### Docker Compose
 
 [`examples/docker-compose/`](examples/docker-compose/) runs the exporter against your existing Tautulli: set `TAUTULLI_URL` and `TAUTULLI_APIKEY` in `.env`, then `docker compose up -d`.

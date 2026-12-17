@@ -283,7 +283,7 @@ export TAUTULLI_APIKEY="your_api_key"
 | `release` | Push to `main` | When the manifest version is not tagged yet (i.e. the release PR was merged): tests → release candidate image `X.Y.Z-rc.N` → end-to-end tests (amd64 + arm64) → pre-release `vX.Y.Z-rc.N` → **manual approval** (environment `production`) → promotion of the same digest to `X.Y.Z` / `X.Y` / `latest` + tag `vX.Y.Z` + GitHub Release |
 | `build_and_push_tag` | Push of a tag by a human (e.g. v2.0.1) | Fallback/manual release: build, push and create the GitHub Release |
 
-`release`, `build_and_push_dev` and `build_and_push_tag` call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance). `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
+`release`, `build_and_push_dev` and `build_and_push_tag` call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance, then keyless **cosign** signature of the pushed digest, verified right away). The calling job must grant `packages: write` and `id-token: write`. The signature is attached to the digest: promotion only retags it, and the `promote` job checks that `X.Y.Z`, `X.Y` and `latest` resolve to the candidate digest and pass `cosign verify`. `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
 
 ### Dependency updates
 
@@ -306,7 +306,7 @@ Releases are automated with [Release Please](https://github.com/googleapis/relea
 1. **Branch & implement:** work on a feature branch off `main` (any branch name); run `pre-commit run --all-files` before committing (conventional commits).
 2. **PR & merge:** push the branch, open a PR against `main`, get it merged **through GitHub** (never `git push origin main`). Use a conventional PR title: it becomes the squash commit and the changelog entry.
 3. **Release PR:** Release Please keeps a PR `chore(main): release X.Y.Z` up to date (version + `CHANGELOG.md`). Merge it when you want to release. To force a version, set `release-as` in `release-please-config.json` (and remove it after the release).
-4. **Candidate:** the merge starts the `release` workflow: tests, image `X.Y.Z-rc.N` (Trivy scan, SBOM, provenance; the binary already reports `X.Y.Z`), end-to-end tests (`test/e2e/run.sh`, amd64 + arm64), then a GitHub **pre-release** `vX.Y.Z-rc.N`.
+4. **Candidate:** the merge starts the `release` workflow: tests, image `X.Y.Z-rc.N` (Trivy scan, SBOM, provenance, cosign signature; the binary already reports `X.Y.Z`), end-to-end tests (`test/e2e/run.sh`, amd64 + arm64), then a GitHub **pre-release** `vX.Y.Z-rc.N`.
 5. **Approve:** the `promote` job waits for a reviewer of the `production` environment (Actions → the run → *Review deployments*). You can pull `ghcr.io/mainmain-rl/tautulli-exporter:X.Y.Z-rc.N` and try it first. Rejecting stops the release; the next push to `main` builds a new candidate (`rc.N+1`).
 6. **Promotion:** on approval, the **same image digest** is retagged `X.Y.Z`, `X.Y` and `latest` (no rebuild), tag `vX.Y.Z` and its GitHub Release (notes from `CHANGELOG.md`) are created, and the release PR is labelled `autorelease: tagged`.
 7. **Verify:** `gh release view vX.Y.Z` and the run summary.

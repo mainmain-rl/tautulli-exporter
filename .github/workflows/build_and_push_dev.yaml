@@ -17,6 +17,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write # cosign keyless signing in _docker-image.yaml
     uses: ./.github/workflows/_docker-image.yaml
     with:
       # Branch name, sanitized by metadata-action (dev/foo -> dev-foo)
