@@ -29,3 +29,14 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(docker)"
+
+  # Image tags pinned in the Docker Compose example (Prometheus, Grafana, curl)
+  - package-ecosystem: docker-compose
+    directory: /examples/docker-compose
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(examples)"
+    groups:
+      compose-minor-patch:
+        update-types: [minor, patch]
