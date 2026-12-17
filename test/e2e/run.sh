@@ -95,6 +95,10 @@ if [[ "$sessions" == "3" ]]; then pass "3 session series"; else fail "expected 3
 expect_match '^tautulli_session_bandwidth_kbps\{.*session_key="101".*title="Some Show - Pilot".*transcode_decision="transcode".*user="alice"\} 8000$' 'alice: episode title, transcode, 8000 kbps'
 expect_match '^tautulli_session_bandwidth_kbps\{.*session_key="102".*title="A Movie".*transcode_decision="direct_play".*\} 2000\.5$' 'bob: direct_play, string bandwidth keeps decimals'
 expect_match '^tautulli_session_bandwidth_kbps\{.*session_key="103".*transcode_decision="direct_stream".*\} 1999\.5$' 'carol: copy -> direct_stream'
+expect_line 'tautulli_user_stream_count{user="alice"} 1'
+expect_line 'tautulli_user_stream_count{user="bob"} 1'
+expect_line 'tautulli_user_stream_count{user="carol"} 1'
+expect_line 'tautulli_user_bandwidth_kbps{user="bob"} 2000.5'
 if grep -q 'ip_address="[^"]' <<<"$metrics"; then fail "ip_address should be blanked (TAUTULLI_HIDE_SESSION_LABELS)"; else pass "ip_address blanked"; fi
 
 logs="$(docker logs "$CONTAINER" 2>&1)"
