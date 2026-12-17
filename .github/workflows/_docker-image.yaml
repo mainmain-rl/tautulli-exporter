@@ -80,6 +80,7 @@ jobs:
           context: .
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
+            REVISION=${{ github.sha }}
           platforms: linux/amd64
           load: true
           tags: tautulli-exporter:scan
@@ -109,6 +110,7 @@ jobs:
           context: .
           build-args: |
             VERSION=${{ steps.version.outputs.value }}
+            REVISION=${{ github.sha }}
           platforms: linux/amd64,linux/arm64
           push: true
           sbom: true
