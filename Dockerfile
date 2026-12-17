@@ -16,10 +16,13 @@ COPY cmd/. cmd/.
 
 # Build the application (version injected at build time; defaults to "dev")
 ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags "-X main.Version=${VERSION}" -o tautulli-exporter ./cmd/tautulli-exporter
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags "-s -w -X main.Version=${VERSION}" -o tautulli-exporter ./cmd/tautulli-exporter
 
-# Final stage
-FROM alpine:latest
+# Final stage (pinned minor version; Dependabot proposes updates)
+FROM alpine:3.25
+
+# Pick up security fixes published since the base image was built
+RUN apk upgrade --no-cache
 
 WORKDIR /app
 
