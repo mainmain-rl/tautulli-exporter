@@ -2,18 +2,21 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	gin "github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"tautulli-exporter/internal/client"
@@ -51,79 +54,136 @@ func newLogger(w io.Writer, level, format string) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, options))
 }
 
-// accessLog logs each HTTP request through logger, so the access log follows
-// LOG_LEVEL and LOG_FORMAT like every other log line. Requests to skipPaths
-// are not logged.
-func accessLog(logger *slog.Logger, skipPaths []string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		start := time.Now()
-		path := c.Request.URL.Path
-		c.Next()
-
-		if slices.Contains(skipPaths, path) {
-			return
-		}
-		logger.Info("HTTP request",
-			"method", c.Request.Method,
-			"path", path,
-			"status", c.Writer.Status(),
-			"latency", time.Since(start).String(),
-			"client_ip", c.ClientIP(),
-		)
-	}
+// statusRecorder captures the status code written by a handler for the
+// access log.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
 }
 
-// ginModeFor maps LOG_LEVEL to the closest gin mode: debug enables gin's
-// debug mode (verbose route logging), anything else uses release mode.
-func ginModeFor(level string) string {
-	if parseLogLevel(level) == slog.LevelDebug {
-		return gin.DebugMode
+func (r *statusRecorder) WriteHeader(status int) {
+	if r.status == 0 {
+		r.status = status
 	}
-	return gin.ReleaseMode
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
+}
+
+// probePaths are hit by Prometheus and health probes every few seconds; their
+// requests are logged at debug level so they only show up with LOG_LEVEL=debug.
+var probePaths = []string{"/metrics", "/health"}
+
+// accessLog logs each HTTP request through logger, so the access log follows
+// LOG_LEVEL and LOG_FORMAT like every other log line.
+func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		recorder := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(recorder, r)
+
+		level := slog.LevelInfo
+		if slices.Contains(probePaths, r.URL.Path) {
+			level = slog.LevelDebug
+		}
+		status := recorder.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		logger.Log(r.Context(), level, "HTTP request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", status,
+			"latency", time.Since(start).String(),
+			"client_ip", clientIP(r),
+		)
+	})
+}
+
+// clientIP returns the host part of the peer address. Proxy headers such as
+// X-Forwarded-For are deliberately ignored: they can be forged by any client.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// recoverPanics turns a panicking handler into a 500 response and an error
+// log instead of an aborted connection.
+func recoverPanics(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if err := recover(); err != nil {
+				if err == http.ErrAbortHandler { //nolint:errorlint // sentinel re-panicked as is
+					panic(err)
+				}
+				logger.Error("Panic while serving HTTP request",
+					"method", r.Method, "path", r.URL.Path, "panic", fmt.Sprint(err),
+					"stack", string(debug.Stack()))
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// writeJSON writes body as a JSON response with the given status.
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(payload)
 }
 
 // HealthCheckHandler handles health checks
-func HealthCheckHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
+func HealthCheckHandler(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
 		"status":  "ok",
 		"version": Version,
 	})
 }
 
 // RootHandler handles root requests
-func RootHandler(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
+func RootHandler(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
 		"service":      "tautulli-exporter",
 		"metrics_path": "/metrics",
 		"health_path":  "/health",
 	})
 }
 
-// probePaths are hit by Prometheus and health probes every few seconds; they
-// are left out of the access log unless gin runs in debug mode.
-var probePaths = []string{"/metrics", "/health"}
-
-// newRouter builds the Gin router with all HTTP routes; requests are logged
-// through logger.
-func newRouter(logger *slog.Logger) *gin.Engine {
-	router := gin.New()
-
-	var skipPaths []string
-	if gin.Mode() != gin.DebugMode {
-		skipPaths = probePaths
-	}
-	router.Use(accessLog(logger, skipPaths), gin.Recovery())
+// newRouter builds the HTTP handler with all routes; requests are logged
+// through logger. GET routes also answer HEAD; unknown paths get a 404 and
+// other methods a 405.
+func newRouter(logger *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
 
 	// Metrics endpoint: serves the latest values cached by the auto-refresh loop
-	router.GET("/metrics", gin.WrapH(promhttp.Handler()))
+	mux.Handle("GET /metrics", promhttp.Handler())
 
 	// Health endpoint
-	router.GET("/health", HealthCheckHandler)
+	mux.HandleFunc("GET /health", HealthCheckHandler)
 
-	// Root endpoint
-	router.GET("/", RootHandler)
+	// Root endpoint ({$} matches "/" only, not every path)
+	mux.HandleFunc("GET /{$}", RootHandler)
 
-	return router
+	return accessLog(logger, recoverPanics(logger, mux))
 }
 
 func main() {
@@ -133,10 +193,6 @@ func main() {
 	// Structured logging, filtered by LOG_LEVEL, formatted by LOG_FORMAT
 	logger := newLogger(os.Stderr, cfg.LogLevel, cfg.LogFormat)
 	slog.SetDefault(logger)
-	// gin's debug messages (LOG_LEVEL=debug) go through the same logger.
-	gin.DebugPrintFunc = func(format string, values ...any) {
-		logger.Debug(strings.TrimSpace(fmt.Sprintf(format, values...)), "component", "gin")
-	}
 
 	for _, warning := range cfg.Warnings {
 		logger.Warn("Invalid configuration value", "detail", warning)
@@ -167,8 +223,7 @@ func main() {
 		return slices.Contains(ignoredLabels, name)
 	})
 
-	// Set up Gin HTTP server
-	gin.SetMode(ginModeFor(cfg.LogLevel))
+	// HTTP routes
 	router := newRouter(logger)
 
 	// Handle graceful shutdown: cancelling this context stops the refresh loop
@@ -188,7 +243,12 @@ func main() {
 	logger.Info("HTTP server listening", "host", cfg.ListenHost, "port", cfg.ListenPort)
 
 	// Start server in goroutine
-	server := &http.Server{Addr: fmt.Sprintf("%s:%d", cfg.ListenHost, cfg.ListenPort), Handler: router}
+	server := &http.Server{
+		Addr:              net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.ListenPort)),
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("Server failed", "error", err)

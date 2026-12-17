@@ -135,7 +135,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - Loads config from env vars
 - Validates `TAUTULLI_APIKEY` (required)
 - Starts the background auto-refresh loop
-- Sets up Gin router with `/`, `/health`, `/metrics` (served from `promhttp`, cached values)
+- Sets up the `net/http` routes `/`, `/health`, `/metrics` (`newRouter`: `http.ServeMux` + slog access log + panic recovery; `/metrics` served from `promhttp`, cached values)
 - Starts HTTP server in goroutine
 - Waits for SIGINT/SIGTERM, then graceful shutdown (5s timeout)
 
@@ -353,7 +353,7 @@ test/e2e/run.sh                            # End-to-end test of an image (fake T
 ## How to Extend
 
 - **New metric:** Add definition in `metrics.go`, register in `init()`, update `RefreshMetrics`.
-- **New API endpoint:** Add route in `main()` (Gin router).
+- **New API endpoint:** Add a route in `newRouter()` (`http.ServeMux` pattern such as `"GET /path"`).
 - **New scrape command:** Modify `client.GetActivity` URL params, parse new response fields.
 
 ## How to Debug

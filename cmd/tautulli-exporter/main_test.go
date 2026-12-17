@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	gin "github.com/gin-gonic/gin"
-
 	"tautulli-exporter/internal/config"
 )
 
@@ -76,19 +74,7 @@ func TestNewLoggerJSON(t *testing.T) {
 	}
 }
 
-func TestGinModeFor(t *testing.T) {
-	if got := ginModeFor("debug"); got != gin.DebugMode {
-		t.Errorf("Expected debug mode for LOG_LEVEL=debug, got %q", got)
-	}
-	for _, level := range []string{"info", "warn", "error", ""} {
-		if got := ginModeFor(level); got != gin.ReleaseMode {
-			t.Errorf("Expected release mode for LOG_LEVEL=%q, got %q", level, got)
-		}
-	}
-}
-
 func TestRoutes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
 	router := newRouter(slog.New(slog.DiscardHandler))
 
 	tests := []struct {
@@ -101,6 +87,7 @@ func TestRoutes(t *testing.T) {
 		{name: "health", path: "/health", expectedOK: true, contains: []string{"ok"}},
 		{name: "metrics", path: "/metrics", expectedOK: true},
 		{name: "unknown path 404", path: "/nope", expectedOK: false},
+		{name: "unknown nested path 404", path: "/health/nope", expectedOK: false},
 	}
 
 	for _, tt := range tests {
@@ -124,10 +111,76 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
-func TestRouterSkipsProbesInAccessLog(t *testing.T) {
-	gin.SetMode(gin.ReleaseMode)
-	defer gin.SetMode(gin.TestMode)
+func TestRouterMethods(t *testing.T) {
+	router := newRouter(slog.New(slog.DiscardHandler))
+	tests := []struct {
+		method, path string
+		expected     int
+	}{
+		{http.MethodHead, "/health", http.StatusOK},
+		{http.MethodPost, "/health", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/nope", http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(tt.method, tt.path, nil))
+		if w.Code != tt.expected {
+			t.Errorf("%s %s: expected %d, got %d", tt.method, tt.path, tt.expected, w.Code)
+		}
+	}
+}
 
+func TestJSONResponses(t *testing.T) {
+	router := newRouter(slog.New(slog.DiscardHandler))
+	tests := map[string]string{
+		"/":       `{"health_path":"/health","metrics_path":"/metrics","service":"tautulli-exporter"}`,
+		"/health": `{"status":"ok","version":"` + Version + `"}`,
+	}
+	for path, expected := range tests {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := w.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+			t.Errorf("%s: unexpected Content-Type %q", path, got)
+		}
+		if w.Body.String() != expected {
+			t.Errorf("%s: expected body %s, got %s", path, expected, w.Body.String())
+		}
+	}
+}
+
+func TestRecoverPanics(t *testing.T) {
+	var buf bytes.Buffer
+	logger := newLogger(&buf, "info", config.LogFormatJSON)
+	handler := accessLog(logger, recoverPanics(logger, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	})))
+
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("expected 500 after a panic, got %d", w.Code)
+	}
+	output := buf.String()
+	if !strings.Contains(output, "Panic while serving HTTP request") || !strings.Contains(output, `"panic":"boom"`) {
+		t.Errorf("expected the panic to be logged, got %q", output)
+	}
+	if !strings.Contains(output, `"status":500`) {
+		t.Errorf("expected the access log to record status 500, got %q", output)
+	}
+}
+
+func TestAccessLogProbesAtDebugLevel(t *testing.T) {
+	var buf bytes.Buffer
+	router := newRouter(newLogger(&buf, "debug", config.LogFormatText))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
+
+	output := buf.String()
+	if !strings.Contains(output, "level=DEBUG") || !strings.Contains(output, "path=/health") {
+		t.Errorf("expected /health in the access log at debug level, got %q", output)
+	}
+}
+
+func TestRouterSkipsProbesInAccessLog(t *testing.T) {
 	var buf bytes.Buffer
 	router := newRouter(newLogger(&buf, "info", config.LogFormatJSON))
 	for _, path := range []string{"/metrics", "/health", "/"} {
