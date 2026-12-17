@@ -145,6 +145,9 @@ func main() {
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 
+	// tautulli_exporter_build_info{version, goversion, revision}
+	metrics.SetBuildInfo(cfg.Version)
+
 	// Background refresh loop keeps the Prometheus registry up to date
 	go metrics.StartAutoRefresh(ctx, tautulliClient, cfg.TautulliRefreshInterval)
 
