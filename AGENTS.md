@@ -330,7 +330,7 @@ Run `pre-commit run --all-files` before committing:
 | `check-added-large-files` | Prevent committing large files (>100MB) |
 | `go-fumpt` | Format Go code (gofumpt with strict rules) |
 | `go-test` | Run all tests (`go test ./...`) |
-| `go-lint` | Lint Go code (golangci-lint, excluding tests) |
+| `go-lint` | Lint Go code, test files included (golangci-lint) |
 
 ## File Structure
 
