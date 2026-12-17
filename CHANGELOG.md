@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.3.0](https://github.com/mainmain-rl/tautulli-exporter/compare/v2.2.0...v2.3.0) (2026-12-17)
+
+
+### Features
+
+* expose tautulli_exporter_build_info ([#48](https://github.com/mainmain-rl/tautulli-exporter/issues/48)) ([55b93d1](https://github.com/mainmain-rl/tautulli-exporter/commit/55b93d1ba4b69f0d58b08f5a357c7f8f14a7152d))
+* LOG_FORMAT=json for structured logs ([#51](https://github.com/mainmain-rl/tautulli-exporter/issues/51)) ([15f6e41](https://github.com/mainmain-rl/tautulli-exporter/commit/15f6e412516fb4557a327a22c205165fd43c023f))
+* per-user stream count and bandwidth metrics ([#49](https://github.com/mainmain-rl/tautulli-exporter/issues/49)) ([62a68ad](https://github.com/mainmain-rl/tautulli-exporter/commit/62a68ad9019ab33b2f5bb54328e7403e03c061bf)), refs [#38](https://github.com/mainmain-rl/tautulli-exporter/issues/38)
+* TAUTULLI_CA_FILE to trust a custom CA for Tautulli HTTPS ([#50](https://github.com/mainmain-rl/tautulli-exporter/issues/50)) ([57a6fab](https://github.com/mainmain-rl/tautulli-exporter/commit/57a6fab731dbe7481e550151d5b45fd4a80973b9)), refs [#42](https://github.com/mainmain-rl/tautulli-exporter/issues/42)
+
+
+### Code Refactoring
+
+* replace Gin with net/http ([#54](https://github.com/mainmain-rl/tautulli-exporter/issues/54)) ([00a60af](https://github.com/mainmain-rl/tautulli-exporter/commit/00a60af1eac0373ecbe2adca4beca8220f926986))
+
 ## [2.2.0](https://github.com/mainmain-rl/tautulli-exporter/compare/v2.1.1...v2.2.0) (2026-12-17)
 
 
