@@ -43,6 +43,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_BASE_PATH` | `""` | Base path if Tautulli is served under a custom HTTP root (e.g. `/tautulli`) |
 | `TAUTULLI_TIMEOUT` | `5` | Timeout for API calls: seconds (`5`) or a duration (`5s`, `1m`) |
 | `TAUTULLI_VERIFY_SSL` | `true` | Set to `false` for self-signed HTTPS |
+| `TAUTULLI_CA_FILE` | `""` | PEM file of CA certificates to trust for Tautulli's HTTPS, on top of the system ones (safer than `TAUTULLI_VERIFY_SSL=false`) |
 | `TAUTULLI_REFRESH_INTERVAL` | `30` | Background poll interval, in seconds or as a duration (values are cached and served on `/metrics`) |
 | `TAUTULLI_HIDE_SESSION_LABELS` | `""` | Comma-separated labels of `tautulli_session_bandwidth_kbps` to blank, e.g. `ip_address,title` (privacy, fewer series) |
 | `LISTEN_PORT` | `9105` | Port the exporter listens on |

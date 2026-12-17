@@ -23,7 +23,7 @@ func testLoadConfigDefaults(t *testing.T) {
 	// Clear the environment so defaults apply (t.Setenv restores it afterwards).
 	for _, key := range []string{
 		"TAUTULLI_URL", "TAUTULLI_APIKEY", "TAUTULLI_BASE_PATH",
-		"TAUTULLI_TIMEOUT", "TAUTULLI_VERIFY_SSL", "TAUTULLI_REFRESH_INTERVAL",
+		"TAUTULLI_TIMEOUT", "TAUTULLI_VERIFY_SSL", "TAUTULLI_CA_FILE", "TAUTULLI_REFRESH_INTERVAL",
 		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL", "TAUTULLI_HIDE_SESSION_LABELS",
 	} {
 		if err := os.Unsetenv(key); err != nil {
@@ -78,6 +78,7 @@ func testLoadConfigOverrides(t *testing.T) {
 	t.Setenv("TAUTULLI_BASE_PATH", "/plex")
 	t.Setenv("TAUTULLI_TIMEOUT", "10")
 	t.Setenv("TAUTULLI_VERIFY_SSL", "false")
+	t.Setenv("TAUTULLI_CA_FILE", " /certs/ca.pem ")
 	t.Setenv("TAUTULLI_REFRESH_INTERVAL", "60")
 	t.Setenv("LISTEN_HOST", "127.0.0.1")
 	t.Setenv("LISTEN_PORT", "19105")
@@ -100,6 +101,9 @@ func testLoadConfigOverrides(t *testing.T) {
 	}
 	if cfg.TautulliVerifySSL {
 		t.Error("Expected SSL verification disabled")
+	}
+	if cfg.TautulliCAFile != "/certs/ca.pem" {
+		t.Errorf("Expected trimmed CA file path, got %q", cfg.TautulliCAFile)
 	}
 	if cfg.TautulliRefreshInterval != 60*time.Second {
 		t.Errorf("Expected 60s refresh interval, got %v", cfg.TautulliRefreshInterval)

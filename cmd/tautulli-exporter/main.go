@@ -126,6 +126,22 @@ func main() {
 		TautulliTimeout:   cfg.TautulliTimeout,
 		TautulliVerifySSL: cfg.TautulliVerifySSL,
 	}
+	switch {
+	case !cfg.TautulliVerifySSL:
+		logger.Warn("TLS verification of Tautulli is disabled (TAUTULLI_VERIFY_SSL=false); " +
+			"prefer TAUTULLI_CA_FILE to trust a self-signed certificate")
+		if cfg.TautulliCAFile != "" {
+			logger.Warn("TAUTULLI_CA_FILE is ignored because TAUTULLI_VERIFY_SSL=false")
+		}
+	case cfg.TautulliCAFile != "":
+		rootCAs, err := client.LoadCAPool(cfg.TautulliCAFile)
+		if err != nil {
+			logger.Error("Invalid TAUTULLI_CA_FILE", "path", cfg.TautulliCAFile, "error", err)
+			os.Exit(1)
+		}
+		tautulliConfig.TautulliRootCAs = rootCAs
+		logger.Info("Trusting extra CA certificates for Tautulli", "path", cfg.TautulliCAFile)
+	}
 	tautulliClient := client.NewTautulliClient(tautulliConfig)
 
 	ignoredLabels := metrics.SetHiddenSessionLabels(cfg.HiddenSessionLabels)
