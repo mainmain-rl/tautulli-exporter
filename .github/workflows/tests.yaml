@@ -117,6 +117,7 @@ jobs:
           tags: tautulli-exporter:ci
           build-args: |
             VERSION=ci-${{ github.sha }}
+            REVISION=${{ github.sha }}
           cache-from: type=gha,scope=ci
           cache-to: type=gha,mode=max,scope=ci
 

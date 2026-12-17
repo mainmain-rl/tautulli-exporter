@@ -382,7 +382,7 @@
                     "group": "prometheus",
                     "kind": "DataQuery",
                     "spec": {
-                      "expr": "sum by (user) (tautulli_session_bandwidth_kbps) * 1000",
+                      "expr": "tautulli_user_bandwidth_kbps * 1000",
                       "format": "time_series",
                       "instant": true
                     },

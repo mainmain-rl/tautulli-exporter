@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -452,5 +453,49 @@ func testSetHiddenSessionLabels(t *testing.T) {
 	SetHiddenSessionLabels(nil)
 	if got := sessionLabels(client.Session{IpAddress: "10.0.0.2"})["ip_address"]; got != "10.0.0.2" {
 		t.Errorf("Expected ip_address to be visible again, got %q", got)
+	}
+}
+
+func TestRefreshUserMetrics(t *testing.T) {
+	withAllure(t, testRefreshUserMetrics)
+}
+
+func testRefreshUserMetrics(t *testing.T) {
+	defer SetHiddenSessionLabels(nil)
+
+	refreshUserMetrics([]client.Session{
+		{SessionKey: "1", User: "alice", Bandwidth: float64(1000)},
+		{SessionKey: "2", User: "alice", Bandwidth: "500.5"},
+		{SessionKey: "3", User: "bob", Bandwidth: float64(250)},
+	})
+
+	expected := `
+# HELP tautulli_user_stream_count Number of active streams per user. Not exported when the user label is hidden (TAUTULLI_HIDE_SESSION_LABELS).
+# TYPE tautulli_user_stream_count gauge
+tautulli_user_stream_count{user="alice"} 2
+tautulli_user_stream_count{user="bob"} 1
+# HELP tautulli_user_bandwidth_kbps Live bandwidth of all active streams of a user, in Kbps. Not exported when the user label is hidden (TAUTULLI_HIDE_SESSION_LABELS).
+# TYPE tautulli_user_bandwidth_kbps gauge
+tautulli_user_bandwidth_kbps{user="alice"} 1500.5
+tautulli_user_bandwidth_kbps{user="bob"} 250
+`
+	if err := testutil.CollectAndCompare(userStreamCount, strings.NewReader(expected), MetricUserStreamCount); err != nil {
+		t.Error(err)
+	}
+	if err := testutil.CollectAndCompare(userBandwidthKbps, strings.NewReader(expected), MetricUserBandwidthKbps); err != nil {
+		t.Error(err)
+	}
+
+	// A user without an active stream disappears on the next refresh
+	refreshUserMetrics([]client.Session{{SessionKey: "3", User: "bob", Bandwidth: float64(250)}})
+	if got := testutil.CollectAndCount(userStreamCount); got != 1 {
+		t.Errorf("Expected 1 user series after alice stopped, got %d", got)
+	}
+
+	// Hiding the user label disables the per-user metrics
+	SetHiddenSessionLabels([]string{"user"})
+	refreshUserMetrics([]client.Session{{SessionKey: "3", User: "bob", Bandwidth: float64(250)}})
+	if got := testutil.CollectAndCount(userStreamCount) + testutil.CollectAndCount(userBandwidthKbps); got != 0 {
+		t.Errorf("Expected no per-user series when the user label is hidden, got %d", got)
 	}
 }
