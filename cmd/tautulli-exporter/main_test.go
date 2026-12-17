@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -281,5 +282,73 @@ func TestReadyMaxAge(t *testing.T) {
 	// A timeout longer than two intervals must not make a slow scrape stale
 	if got := readyMaxAge(2*time.Second, 10*time.Second); got != 12*time.Second {
 		t.Errorf("expected interval + timeout (12s), got %s", got)
+	}
+}
+
+func TestHealthcheckURL(t *testing.T) {
+	tests := []struct {
+		host     string
+		port     int
+		ready    bool
+		expected string
+	}{
+		{"0.0.0.0", 9105, false, "http://127.0.0.1:9105/health"},
+		{"", 9105, true, "http://127.0.0.1:9105/ready"},
+		{"::", 8080, false, "http://127.0.0.1:8080/health"},
+		{"10.0.0.5", 9105, false, "http://10.0.0.5:9105/health"},
+		{"::1", 9105, true, "http://[::1]:9105/ready"},
+	}
+	for _, tt := range tests {
+		if got := healthcheckURL(tt.host, tt.port, tt.ready); got != tt.expected {
+			t.Errorf("healthcheckURL(%q, %d, %v) = %q, expected %q", tt.host, tt.port, tt.ready, got, tt.expected)
+		}
+	}
+}
+
+func TestProbe(t *testing.T) {
+	server := httptest.NewServer(testRouter(slog.New(slog.DiscardHandler)))
+	defer server.Close()
+
+	if err := probe(server.URL+"/health", time.Second); err != nil {
+		t.Errorf("expected /health to pass, got %v", err)
+	}
+	if err := probe(server.URL+"/nope", time.Second); err == nil || !strings.Contains(err.Error(), "status 404") {
+		t.Errorf("expected a 404 failure, got %v", err)
+	}
+
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	if err := probe(slow.URL, 50*time.Millisecond); err == nil {
+		t.Error("expected a timeout")
+	}
+}
+
+func TestRunHealthcheck(t *testing.T) {
+	server := httptest.NewServer(testRouter(slog.New(slog.DiscardHandler)))
+	defer server.Close()
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LISTEN_HOST", "0.0.0.0")
+	t.Setenv("LISTEN_PORT", port)
+
+	var stderr bytes.Buffer
+	if code := runHealthcheck(nil, &stderr); code != 0 {
+		t.Errorf("expected exit code 0, got %d (%s)", code, stderr.String())
+	}
+	if code := runHealthcheck([]string{"--ready"}, &stderr); code != 0 {
+		t.Errorf("expected exit code 0 with --ready, got %d (%s)", code, stderr.String())
+	}
+	if code := runHealthcheck([]string{"--nope"}, &stderr); code != 2 {
+		t.Errorf("expected exit code 2 on a bad flag, got %d", code)
+	}
+
+	server.Close()
+	stderr.Reset()
+	if code := runHealthcheck(nil, &stderr); code != 1 || !strings.Contains(stderr.String(), "healthcheck failed") {
+		t.Errorf("expected exit code 1 once the server is down, got %d (%s)", code, stderr.String())
 	}
 }

@@ -242,7 +242,77 @@ func newRouter(logger *slog.Logger, ready http.Handler) http.Handler {
 	return accessLog(logger, recoverPanics(logger, mux))
 }
 
+// healthcheckTimeout bounds the whole healthcheck request.
+const healthcheckTimeout = 3 * time.Second
+
+// healthcheckURL is the URL the healthcheck subcommand probes: /health on the
+// exporter's own port, or /ready with ready set. A wildcard (or empty)
+// LISTEN_HOST is reached through the loopback address.
+func healthcheckURL(listenHost string, listenPort int, ready bool) string {
+	host := listenHost
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	path := "/health"
+	if ready {
+		path = "/ready"
+	}
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(listenPort)) + path
+}
+
+// runHealthcheck implements "tautulli-exporter healthcheck [--ready]", used by
+// the Docker HEALTHCHECK since the distroless image has no shell, curl or
+// wget. It returns the process exit code: 0 on a 200 answer, 1 otherwise.
+func runHealthcheck(args []string, stderr io.Writer) int {
+	ready := false
+	for _, arg := range args {
+		switch arg {
+		case "--ready", "-ready":
+			ready = true
+		default:
+			_, _ = fmt.Fprintf(stderr, "usage: tautulli-exporter healthcheck [--ready]\n")
+			return 2
+		}
+	}
+
+	// Only LISTEN_HOST and LISTEN_PORT are used: config warnings are not
+	// repeated on every probe.
+	cfg := config.LoadConfig(Version)
+	target := healthcheckURL(cfg.ListenHost, cfg.ListenPort, ready)
+	if err := probe(target, healthcheckTimeout); err != nil {
+		_, _ = fmt.Fprintf(stderr, "healthcheck failed: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// probe GETs target and fails unless it answers 200 within timeout.
+func probe(target string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	// The exporter is local: never go through an HTTP(S)_PROXY from the environment
+	httpClient := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: status %d", target, resp.StatusCode)
+	}
+	return nil
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(runHealthcheck(os.Args[2:], os.Stderr))
+	}
+
 	// Load configuration
 	cfg := config.LoadConfig(Version)
 
