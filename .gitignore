@@ -20,6 +20,10 @@ profile.cov
 allure-results/
 allure-report/
 
+# Python bytecode (test/e2e helpers)
+__pycache__/
+*.pyc
+
 # Go workspaces
 go.work
 go.work.sum
