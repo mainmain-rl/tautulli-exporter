@@ -24,7 +24,7 @@ func testLoadConfigDefaults(t *testing.T) {
 	for _, key := range []string{
 		"TAUTULLI_URL", "TAUTULLI_APIKEY", "TAUTULLI_BASE_PATH",
 		"TAUTULLI_TIMEOUT", "TAUTULLI_VERIFY_SSL", "TAUTULLI_REFRESH_INTERVAL",
-		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL", "TAUTULLI_HIDE_SESSION_LABELS",
+		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL", "LOG_FORMAT", "TAUTULLI_HIDE_SESSION_LABELS",
 	} {
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatalf("failed to unset %s: %v", key, err)
@@ -57,6 +57,9 @@ func testLoadConfigDefaults(t *testing.T) {
 	if cfg.LogLevel != "info" {
 		t.Errorf("Expected info log level, got %q", cfg.LogLevel)
 	}
+	if cfg.LogFormat != LogFormatText {
+		t.Errorf("Expected text log format, got %q", cfg.LogFormat)
+	}
 	if cfg.Version != "test" {
 		t.Errorf("Expected version 'test', got %q", cfg.Version)
 	}
@@ -82,6 +85,7 @@ func testLoadConfigOverrides(t *testing.T) {
 	t.Setenv("LISTEN_HOST", "127.0.0.1")
 	t.Setenv("LISTEN_PORT", "19105")
 	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("LOG_FORMAT", " JSON ")
 	t.Setenv("TAUTULLI_HIDE_SESSION_LABELS", " ip_address, ,title ")
 
 	cfg := LoadConfig("test")
@@ -112,6 +116,9 @@ func testLoadConfigOverrides(t *testing.T) {
 	}
 	if cfg.LogLevel != "debug" {
 		t.Errorf("Expected debug log level, got %q", cfg.LogLevel)
+	}
+	if cfg.LogFormat != LogFormatJSON {
+		t.Errorf("Expected json log format, got %q", cfg.LogFormat)
 	}
 	if strings.Join(cfg.HiddenSessionLabels, ",") != "ip_address,title" {
 		t.Errorf("Expected hidden labels [ip_address title], got %v", cfg.HiddenSessionLabels)
@@ -189,6 +196,18 @@ func testLoadConfigInvalidPort(t *testing.T) {
 				t.Errorf("LISTEN_PORT=%q: expected fallback 9105 with a warning, got %d %v", value, cfg.ListenPort, cfg.Warnings)
 			}
 		})
+	}
+}
+
+func TestLoadConfigInvalidLogFormat(t *testing.T) {
+	withAllure(t, testLoadConfigInvalidLogFormat)
+}
+
+func testLoadConfigInvalidLogFormat(t *testing.T) {
+	t.Setenv("LOG_FORMAT", "yaml")
+	cfg := LoadConfig("test")
+	if cfg.LogFormat != LogFormatText || len(cfg.Warnings) != 1 {
+		t.Errorf("LOG_FORMAT=yaml: expected fallback to text with a warning, got %q %v", cfg.LogFormat, cfg.Warnings)
 	}
 }
 

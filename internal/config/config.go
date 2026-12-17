@@ -22,6 +22,7 @@ type Config struct {
 	ListenHost          string
 	ListenPort          int
 	LogLevel            string
+	LogFormat           string // LogFormatText or LogFormatJSON
 	Version             string
 	// Warnings lists invalid environment values that were replaced by their
 	// default. They are returned rather than logged because the logger is
@@ -43,6 +44,7 @@ func LoadConfig(version string) Config {
 		ListenHost:              getEnv("LISTEN_HOST", "0.0.0.0"),
 		ListenPort:              l.port("LISTEN_PORT", 9105),
 		LogLevel:                getEnv("LOG_LEVEL", "info"),
+		LogFormat:               l.logFormat("LOG_FORMAT"),
 		Version:                 version,
 		Warnings:                l.warnings,
 	}
@@ -98,6 +100,27 @@ func (l *loader) boolean(key string, defaultValue bool) bool {
 	default:
 		l.warn(key, raw, defaultValue, "true or false")
 		return defaultValue
+	}
+}
+
+// Log formats accepted by LOG_FORMAT.
+const (
+	LogFormatText = "text"
+	LogFormatJSON = "json"
+)
+
+// logFormat accepts "text" or "json" (any case); anything else falls back to
+// text.
+func (l *loader) logFormat(key string) string {
+	raw := strings.ToLower(strings.TrimSpace(getEnv(key, "")))
+	switch raw {
+	case "":
+		return LogFormatText
+	case LogFormatText, LogFormatJSON:
+		return raw
+	default:
+		l.warn(key, raw, LogFormatText, "text or json")
+		return LogFormatText
 	}
 }
 

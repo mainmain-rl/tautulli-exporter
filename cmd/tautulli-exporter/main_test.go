@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	gin "github.com/gin-gonic/gin"
+
+	"tautulli-exporter/internal/config"
 )
 
 func TestParseLogLevel(t *testing.T) {
@@ -39,9 +42,7 @@ func TestParseLogLevel(t *testing.T) {
 
 func TestNewLoggerFiltersByLevel(t *testing.T) {
 	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
-		Level: parseLogLevel("error"),
-	}))
+	logger := newLogger(&buf, "error", config.LogFormatText)
 
 	logger.Debug("hidden debug message")
 	logger.Info("hidden info message")
@@ -53,6 +54,25 @@ func TestNewLoggerFiltersByLevel(t *testing.T) {
 	}
 	if !strings.Contains(output, "visible error message") {
 		t.Errorf("expected error record in output, got %q", output)
+	}
+}
+
+func TestNewLoggerJSON(t *testing.T) {
+	var buf bytes.Buffer
+	logger := newLogger(&buf, "info", config.LogFormatJSON)
+	logger.Debug("hidden debug message")
+	logger.Info("hello", "answer", 42)
+
+	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("expected exactly one JSON record, got %q", buf.String())
+	}
+	var record map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &record); err != nil {
+		t.Fatalf("expected a JSON record, got %q: %v", lines[0], err)
+	}
+	if record["level"] != "INFO" || record["msg"] != "hello" || record["answer"] != float64(42) {
+		t.Errorf("unexpected JSON record: %v", record)
 	}
 }
 
@@ -69,7 +89,7 @@ func TestGinModeFor(t *testing.T) {
 
 func TestRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	router := newRouter()
+	router := newRouter(slog.New(slog.DiscardHandler))
 
 	tests := []struct {
 		name       string
@@ -109,20 +129,22 @@ func TestRouterSkipsProbesInAccessLog(t *testing.T) {
 	defer gin.SetMode(gin.TestMode)
 
 	var buf bytes.Buffer
-	previous := gin.DefaultWriter
-	gin.DefaultWriter = &buf
-	defer func() { gin.DefaultWriter = previous }()
-
-	router := newRouter()
+	router := newRouter(newLogger(&buf, "info", config.LogFormatJSON))
 	for _, path := range []string{"/metrics", "/health", "/"} {
 		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
 	}
 
-	output := buf.String()
+	output := strings.TrimSpace(buf.String())
 	if strings.Contains(output, "/metrics") || strings.Contains(output, "/health") {
 		t.Errorf("Expected probe paths to be skipped in the access log, got %q", output)
 	}
-	if !strings.Contains(output, `"/"`) {
-		t.Errorf("Expected the root request in the access log, got %q", output)
+
+	// The access log follows LOG_FORMAT: one JSON record for "/".
+	var record map[string]any
+	if err := json.Unmarshal([]byte(output), &record); err != nil {
+		t.Fatalf("Expected one JSON access log record, got %q: %v", output, err)
+	}
+	if record["msg"] != "HTTP request" || record["path"] != "/" || record["method"] != "GET" || record["status"] != float64(200) {
+		t.Errorf("Unexpected access log record: %v", record)
 	}
 }

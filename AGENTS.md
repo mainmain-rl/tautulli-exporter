@@ -107,6 +107,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `LISTEN_HOST` | `0.0.0.0` | No | Host the exporter binds to |
 | `LISTEN_PORT` | `9105` | No | Port the exporter listens on |
 | `LOG_LEVEL` | `info` | No | debug, info, warn, error |
+| `LOG_FORMAT` | `text` | No | `text` or `json`; applies to every log line, HTTP access log included |
 
 ## Key Functions & Callers
 
