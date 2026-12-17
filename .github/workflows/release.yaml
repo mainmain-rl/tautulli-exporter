@@ -64,10 +64,15 @@ jobs:
         run: |
           # Fail closed: without required reviewers, the promote job would
           # publish without anyone approving it.
-          reviewers="$(gh api "repos/${GITHUB_REPOSITORY}/environments/production" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' 2>/dev/null || echo 0)"
+          if ! env_json="$(gh api "repos/${GITHUB_REPOSITORY}/environments/production" 2>&1)"; then
+            echo "::error::Cannot read the 'production' environment (does it exist? is the token allowed to read it?): ${env_json}"
+            exit 1
+          fi
+          echo "production protection rules:"
+          jq -c '[.protection_rules[]? | {type, reviewers: [.reviewers[]? | {type, name: (.reviewer.login // .reviewer.slug // .reviewer.name)}]}]' <<<"$env_json"
+          reviewers="$(jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length' <<<"$env_json")"
           if [ "${reviewers:-0}" -lt 1 ]; then
-            echo "::error::The 'production' environment must exist with at least one required reviewer (Settings > Environments). Refusing to release."
+            echo "::error::The 'production' environment has no required reviewer (Settings > Environments > production > Required reviewers). Refusing to release."
             exit 1
           fi
           echo "production environment: ${reviewers} required reviewer(s)"
