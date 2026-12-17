@@ -20,6 +20,7 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 | Metric | Type | Description |
 |---|---|---|
 | `tautulli_up` | gauge | 1 if the last scrape of the Tautulli API succeeded, 0 otherwise |
+| `tautulli_exporter_build_info` | gauge | Always 1, labeled with the exporter `version`, `goversion` and `revision` |
 | `tautulli_stream_count` | gauge | Total number of active streams |
 | `tautulli_stream_count_transcode` | gauge | Streams currently being transcoded |
 | `tautulli_stream_count_direct_play` | gauge | Streams in direct play |
@@ -30,6 +31,8 @@ A Prometheus exporter for [Tautulli](https://tautulli.com/) written in Go. It ca
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
 | `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
 | `tautulli_session_bandwidth_kbps` | gauge | Bandwidth by session (one time series per active session) |
+| `tautulli_user_stream_count` | gauge | Active streams per user (`user` label); not exported when `user` is in `TAUTULLI_HIDE_SESSION_LABELS` |
+| `tautulli_user_bandwidth_kbps` | gauge | Bandwidth of all active streams of a user, in Kbps; same rule |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 
 ## Configuration
@@ -43,6 +46,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 | `TAUTULLI_BASE_PATH` | `""` | Base path if Tautulli is served under a custom HTTP root (e.g. `/tautulli`) |
 | `TAUTULLI_TIMEOUT` | `5` | Timeout for API calls: seconds (`5`) or a duration (`5s`, `1m`) |
 | `TAUTULLI_VERIFY_SSL` | `true` | Set to `false` for self-signed HTTPS |
+| `TAUTULLI_CA_FILE` | `""` | PEM file of CA certificates to trust for Tautulli's HTTPS, on top of the system ones (safer than `TAUTULLI_VERIFY_SSL=false`) |
 | `TAUTULLI_REFRESH_INTERVAL` | `30` | Background poll interval, in seconds or as a duration (values are cached and served on `/metrics`) |
 | `TAUTULLI_HIDE_SESSION_LABELS` | `""` | Comma-separated labels of `tautulli_session_bandwidth_kbps` to blank, e.g. `ip_address,title` (privacy, fewer series) |
 | `LISTEN_PORT` | `9105` | Port the exporter listens on |
@@ -96,15 +100,10 @@ export TAUTULLI_APIKEY="your_api_key"
 
 ## Development
 
-The Go implementation maintains the same functionality as the original Python version:
-- Async HTTP client (using Go's concurrent model)
-- Prometheus metrics with the same names and help text
-- Health checks at `/health`
-- Root endpoint at `/`
-- Environment-based configuration
-- Graceful shutdown handling
+```bash
+go test -race ./...           # unit tests
+pre-commit run --all-files    # format, lint, tests
+docker build -t tautulli-exporter:local . && test/e2e/run.sh tautulli-exporter:local   # end-to-end test
+```
 
-The main differences are:
-- **Performance**: Go's native concurrency and lower memory footprint
-- **Simplicity**: No external dependencies beyond Prometheus client library
-- **Deployment**: Smaller container images and faster startup times
+See [AGENTS.md](AGENTS.md) for the architecture, the test layout and the release process. This exporter started as a Go rewrite of an earlier Python version; metric names and help texts were kept.
