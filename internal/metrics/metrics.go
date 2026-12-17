@@ -29,6 +29,8 @@ const (
 	MetricScrapeErrorsTotal       = "tautulli_scrape_errors_total"
 	MetricSessionBandwidthKbps    = "tautulli_session_bandwidth_kbps"
 	MetricLastScrapeTimestamp     = "tautulli_last_scrape_timestamp_seconds"
+	MetricUserStreamCount         = "tautulli_user_stream_count"
+	MetricUserBandwidthKbps       = "tautulli_user_bandwidth_kbps"
 )
 
 // DefaultRefreshInterval is used when a non-positive interval is provided.
@@ -97,6 +99,21 @@ var (
 	}, SessionLabelNames)
 )
 
+// Per-user aggregates of the active sessions. They are not exported when the
+// "user" session label is hidden (TAUTULLI_HIDE_SESSION_LABELS), since their
+// only label is the user name.
+var (
+	userStreamCount = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: MetricUserStreamCount,
+		Help: "Number of active streams per user. Not exported when the user label is hidden (TAUTULLI_HIDE_SESSION_LABELS).",
+	}, []string{"user"})
+
+	userBandwidthKbps = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: MetricUserBandwidthKbps,
+		Help: "Live bandwidth of all active streams of a user, in Kbps. Not exported when the user label is hidden (TAUTULLI_HIDE_SESSION_LABELS).",
+	}, []string{"user"})
+)
+
 // SessionLabelNames are the labels of tautulli_session_bandwidth_kbps.
 var SessionLabelNames = []string{"session_key", "user", "player", "product", "platform", "transcode_decision", "state", "location", "media_type", "title", "ip_address"}
 
@@ -141,6 +158,8 @@ func init() {
 	prometheus.MustRegister(scrapeErrorsTotal)
 	prometheus.MustRegister(sessionBandwidthKbps)
 	prometheus.MustRegister(lastScrapeTimestamp)
+	prometheus.MustRegister(userStreamCount)
+	prometheus.MustRegister(userBandwidthKbps)
 }
 
 // asFloat64 converts various types to float64 with a default
@@ -336,4 +355,29 @@ func RefreshMetrics(ctx context.Context, client *client.TautulliClient) {
 		labels := sessionLabels(session)
 		sessionBandwidthKbps.With(labels).Set(asFloat64(session.Bandwidth, 0))
 	}
+
+	refreshUserMetrics(activity.Sessions)
+}
+
+// refreshUserMetrics rebuilds the per-user aggregates from the current
+// sessions, so users without an active stream disappear.
+func refreshUserMetrics(sessions []client.Session) {
+	userStreamCount.Reset()
+	userBandwidthKbps.Reset()
+
+	if isSessionLabelHidden("user") {
+		return
+	}
+	for _, session := range sessions {
+		userStreamCount.WithLabelValues(session.User).Inc()
+		userBandwidthKbps.WithLabelValues(session.User).Add(asFloat64(session.Bandwidth, 0))
+	}
+}
+
+// isSessionLabelHidden reports whether a session label is blanked through
+// SetHiddenSessionLabels.
+func isSessionLabelHidden(name string) bool {
+	hiddenSessionLabelsMu.RLock()
+	defer hiddenSessionLabelsMu.RUnlock()
+	return hiddenSessionLabels[name]
 }

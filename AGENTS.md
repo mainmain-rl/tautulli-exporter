@@ -90,6 +90,7 @@ main(): ctx cancelled on SIGINT/SIGTERM
 | Name | Type | Description |
 |------|------|-------------|
 | `tautulli_up` | gauge | 1 if last scrape succeeded, 0 otherwise |
+| `tautulli_exporter_build_info` | gauge | Always 1; labels `version`, `goversion`, `revision` (set once at startup) |
 | `tautulli_stream_count` | gauge | Total active streams |
 | `tautulli_stream_count_transcode` | gauge | Streams currently being transcoded |
 | `tautulli_stream_count_direct_play` | gauge | Streams in direct play |
@@ -100,6 +101,8 @@ main(): ctx cancelled on SIGINT/SIGTERM
 | `tautulli_scrape_duration_seconds` | histogram | Time spent calling the Tautulli API per scrape |
 | `tautulli_scrape_errors_total` | counter | Total number of failed scrapes |
 | `tautulli_session_bandwidth_kbps` | gauge_vec | Per-session bandwidth (11 labels; some can be blanked with `TAUTULLI_HIDE_SESSION_LABELS`) |
+| `tautulli_user_stream_count` | gauge_vec | Active streams per `user`; not exported when `user` is hidden |
+| `tautulli_user_bandwidth_kbps` | gauge_vec | Bandwidth per `user`, in Kbps; not exported when `user` is hidden |
 | `tautulli_last_scrape_timestamp_seconds` | gauge | Unix timestamp of the last scrape attempt |
 
 ## Configuration
