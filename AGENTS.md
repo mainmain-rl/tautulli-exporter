@@ -355,7 +355,7 @@ Run `pre-commit run --all-files` before committing:
 | `check-added-large-files` | Prevent committing large files (>100MB) |
 | `go-fumpt` | Format Go code (gofumpt with strict rules) |
 | `go-test` | Run all tests (`go test ./...`) |
-| `go-lint` | Lint Go code (golangci-lint, excluding tests) |
+| `go-lint` | Lint Go code, test files included (golangci-lint) |
 | `grafana-dashboard` | `test/dashboard/check_dashboard.py`: the dashboard parses, its v2 layout and transformations are well-formed, and every `tautulli_*` metric it queries is defined in `internal/metrics/*.go` |
 
 ## File Structure
