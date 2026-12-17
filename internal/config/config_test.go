@@ -24,7 +24,8 @@ func testLoadConfigDefaults(t *testing.T) {
 	for _, key := range []string{
 		"TAUTULLI_URL", "TAUTULLI_APIKEY", "TAUTULLI_BASE_PATH",
 		"TAUTULLI_TIMEOUT", "TAUTULLI_VERIFY_SSL", "TAUTULLI_REFRESH_INTERVAL",
-		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL", "LOG_FORMAT", "TAUTULLI_HIDE_SESSION_LABELS",
+		"LISTEN_HOST", "LISTEN_PORT", "LOG_LEVEL", "TAUTULLI_HIDE_SESSION_LABELS",
+		"LOG_FORMAT",
 	} {
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatalf("failed to unset %s: %v", key, err)
