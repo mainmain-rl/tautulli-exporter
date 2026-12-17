@@ -275,7 +275,6 @@ export TAUTULLI_APIKEY="your_api_key"
 | `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
 | `release-please` | Push to `main` | Opens/updates the **release PR** (next version from conventional commits, `CHANGELOG.md`, `.release-please-manifest.json`) |
 | `release` | Push to `main` | When the manifest version is not tagged yet (i.e. the release PR was merged): tests → release candidate image `X.Y.Z-rc.N` → end-to-end tests (amd64 + arm64) → pre-release `vX.Y.Z-rc.N` → **manual approval** (environment `production`) → promotion of the same digest to `X.Y.Z` / `X.Y` / `latest` + tag `vX.Y.Z` + GitHub Release |
-| `build_and_push_dev` | Push to `dev-*` / `dev/*` branches | Build and push Docker image to dev registry |
 | `build_and_push_tag` | Push of a tag by a human (e.g. v2.0.1) | Fallback/manual release: build, push and create the GitHub Release |
 
 `release`, `build_and_push_dev` and `build_and_push_tag` call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance). `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
