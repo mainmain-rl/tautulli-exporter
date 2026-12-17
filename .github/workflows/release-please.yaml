@@ -1,0 +1,38 @@
+name: Release Please
+
+# Keeps a "release PR" open on main: next version (from conventional
+# commits) + CHANGELOG.md + .release-please-manifest.json. Merging it starts
+# the Release workflow (release.yaml), which builds and tests a release
+# candidate and waits for approval before publishing.
+#
+# Release Please only manages the PR here (skip-github-release): the tag and
+# the GitHub Release are created by release.yaml after the candidate is
+# approved.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Open or update the release PR
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          # A PR opened with the default GITHUB_TOKEN does not trigger the
+          # required checks (pre-commit), so it could not be merged. Store a
+          # fine-grained PAT (Contents + Pull requests: read/write on this
+          # repo) or a GitHub App token as RELEASE_PLEASE_TOKEN.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          skip-github-release: true

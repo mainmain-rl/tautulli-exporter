@@ -120,17 +120,5 @@ jobs:
           cache-from: type=gha,scope=ci
           cache-to: type=gha,mode=max,scope=ci
 
-      - name: Smoke test the image
-        run: |
-          docker run -d --name exporter -p 9105:9105 -e TAUTULLI_APIKEY=dummy tautulli-exporter:ci
-          for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:9105/health; then
-              echo
-              curl -fsS http://127.0.0.1:9105/metrics | grep -q '^tautulli_up 0'
-              docker rm -f exporter
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs exporter
-          exit 1
+      - name: End-to-end test of the image (fake Tautulli)
+        run: test/e2e/run.sh tautulli-exporter:ci linux/amd64 "ci-${GITHUB_SHA}"
