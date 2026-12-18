@@ -1,0 +1,105 @@
+name: GHCR cleanup
+
+# Weekly cleanup of the images this repository publishes on GHCR:
+#   1. dev-* tags whose branch no longer exists;
+#   2. dev-* and *-rc.N tags older than RETENTION;
+#   3. untagged images (old dev/rc pushes) and orphaned signatures older than
+#      RETENTION.
+#
+# Released tags (X.Y.Z, X.Y, latest) are never deleted, nor anything attached
+# to their image: exclude-tags protects the whole image (platform images,
+# SBOM/provenance attestations, cosign signature). A release candidate
+# promoted to X.Y.Z shares its digest, so it is kept too.
+#
+# Runs as a DRY RUN (logs what it would delete) until the repository variable
+# GHCR_CLEANUP_ENABLED is set to "true" (Settings > Secrets and variables >
+# Actions > Variables). A manual run can choose either mode.
+#
+# Setup: the package must grant this repository the Admin role (Package
+# settings > Manage Actions access) for GITHUB_TOKEN to delete versions.
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only log what would be deleted
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghcr-cleanup
+  cancel-in-progress: false
+
+env:
+  RETENTION: 30 days
+  # Released tags: X.Y.Z, X.Y and latest
+  RELEASE_TAGS: '^(latest|[0-9]+\.[0-9]+(\.[0-9]+)?)$'
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry-run }}
+          ENABLED: ${{ vars.GHCR_CLEANUP_ENABLED }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            dry_run="$INPUT_DRY_RUN"
+          elif [ "$ENABLED" = "true" ]; then
+            dry_run=false
+          else
+            dry_run=true
+          fi
+          echo "dry-run=${dry_run}" >> "$GITHUB_OUTPUT"
+          echo "package=${REPOSITORY_NAME,,}" >> "$GITHUB_OUTPUT"
+
+          # Image tags of the live dev branches, sanitized like
+          # docker/metadata-action does (dev/foo -> dev-foo), as an anchored
+          # regex alternative: ^(dev-a|dev-b)$
+          branches="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/dev" \
+            --jq '.[].ref | ltrimstr("refs/heads/") | select(test("^dev[-/]"))')"
+          live="$(printf '%s\n' "$branches" | sed -E '/^$/d; s/[^a-zA-Z0-9._-]+/-/g; s/\./\\./g' \
+            | sort -u | paste -sd '|' -)"
+          if [ -n "$live" ]; then
+            echo "keep-dev=|^(${live})\$" >> "$GITHUB_OUTPUT"
+          else
+            echo "keep-dev=" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "### GHCR cleanup ($([ "$dry_run" = true ] && echo 'dry run' || echo 'enabled'))"
+            echo "- Retention: ${RETENTION}"
+            echo "- Live dev branch tags kept: \`${live:-none}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete dev tags of deleted branches
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          package: ${{ steps.plan.outputs.package }}
+          use-regex: true
+          delete-tags: '^dev-'
+          exclude-tags: ${{ env.RELEASE_TAGS }}${{ steps.plan.outputs.keep-dev }}
+          dry-run: ${{ steps.plan.outputs.dry-run }}
+
+      - name: Delete old dev and release-candidate tags, untagged and orphaned images
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          package: ${{ steps.plan.outputs.package }}
+          use-regex: true
+          delete-tags: '^dev-|-rc\.[0-9]+$'
+          exclude-tags: ${{ env.RELEASE_TAGS }}
+          older-than: ${{ env.RETENTION }}
+          delete-untagged: true
+          delete-orphaned-images: true
+          dry-run: ${{ steps.plan.outputs.dry-run }}
