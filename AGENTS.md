@@ -304,6 +304,7 @@ export TAUTULLI_APIKEY="your_api_key"
 | `release-please` | Push to `main` | Opens/updates the **release PR** (next version from conventional commits, `CHANGELOG.md`, `.release-please-manifest.json`) |
 | `release` | Push to `main` | When the manifest version is not tagged yet (i.e. the release PR was merged): tests → release candidate image `X.Y.Z-rc.N` → end-to-end tests (amd64 + arm64) → pre-release `vX.Y.Z-rc.N` → **manual approval** (environment `production`) → promotion of the same digest to `X.Y.Z` / `X.Y` / `latest` + tag `vX.Y.Z` + GitHub Release |
 | `build_and_push_tag` | Push of a tag by a human (e.g. v2.0.1) | Fallback/manual release: build, push and create the GitHub Release |
+| `ghcr-cleanup` | Weekly (Mon 03:17 UTC) + manual | Deletes from GHCR: `dev-*` tags of deleted branches; `dev-*` / `*-rc.N` tags, untagged images and orphaned signatures older than 30 days. Never touches `X.Y.Z`, `X.Y`, `latest` or anything attached to their image (an rc promoted to a release shares its digest, so it is kept). **Dry run** (logs only) until the repository variable `GHCR_CLEANUP_ENABLED=true`; a manual run picks the mode. Needs the package to grant this repository the Admin role (Package settings → Manage Actions access) |
 
 `release`, `build_and_push_dev` and `build_and_push_tag` call the reusable `_docker-image.yaml` (build, Trivy scan of the image, multi-arch push with SBOM + provenance, then keyless **cosign** signature of the pushed digest, verified right away). The calling job must grant `packages: write` and `id-token: write`. The signature is attached to the digest: promotion only retags it, and the `promote` job checks that `X.Y.Z`, `X.Y` and `latest` resolve to the candidate digest and pass `cosign verify`. `build_and_push_tag` first runs the tests, and once the image is pushed it **creates the GitHub Release automatically** (`--prerelease` for `vX.Y.Z-suffix` tags). Actions in these workflows are pinned by commit SHA.
 
@@ -375,7 +376,8 @@ grafana-dashboard.json                # Grafana dashboard (optional)
 .github/workflows/build_and_push_tag.yaml   # Tag release build/push (manual fallback)
 .github/workflows/release-please.yaml      # Release PR (version + CHANGELOG)
 .github/workflows/release.yaml             # Release candidate, e2e, approval, promotion
-.github/workflows/_docker-image.yaml       # Reusable build/scan/push
+.github/workflows/_docker-image.yaml       # Reusable build/scan/push/sign
+.github/workflows/ghcr-cleanup.yaml        # Weekly GHCR cleanup (dev/rc/untagged images)
 release-please-config.json                 # Release Please config
 .release-please-manifest.json              # Current released version
 test/e2e/run.sh                            # End-to-end test of an image (fake Tautulli)
