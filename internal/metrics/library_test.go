@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -52,7 +53,9 @@ func testRefreshLibraryMetrics(t *testing.T) {
 	server := newCommandServer(t, map[string]any{client.CmdGetLibraries: testLibraries})
 	defer server.Close()
 
-	RefreshLibraryMetrics(context.Background(), newTestClient(server.URL))
+	if err := RefreshLibraryMetrics(context.Background(), newTestClient(server.URL)); err != nil {
+		t.Fatal(err)
+	}
 
 	expected := `
 # HELP tautulli_library_items Number of items in a Plex library (movies, shows, artists, photos...), from get_libraries.
@@ -87,14 +90,18 @@ func TestRefreshLibraryMetricsFailureKeepsValuesAndUp(t *testing.T) {
 func testRefreshLibraryMetricsFailureKeepsValuesAndUp(t *testing.T) {
 	ok := newCommandServer(t, map[string]any{client.CmdGetLibraries: testLibraries})
 	defer ok.Close()
-	RefreshLibraryMetrics(context.Background(), newTestClient(ok.URL))
+	if err := RefreshLibraryMetrics(context.Background(), newTestClient(ok.URL)); err != nil {
+		t.Fatal(err)
+	}
 	up.Set(1)
 
 	failing := newCommandServer(t, map[string]any{})
 	defer failing.Close()
 	errors := scrapeErrorsTotal.WithLabelValues(client.CmdGetLibraries)
 	before := testutil.ToFloat64(errors)
-	RefreshLibraryMetrics(context.Background(), newTestClient(failing.URL))
+	if err := RefreshLibraryMetrics(context.Background(), newTestClient(failing.URL)); err == nil {
+		t.Error("expected the failure to be returned")
+	}
 
 	if got := testutil.ToFloat64(errors); got != before+1 {
 		t.Errorf("expected one more get_libraries error, got %v -> %v", before, got)
@@ -173,5 +180,47 @@ func testStartLibraryRefresh(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("StartLibraryRefresh did not stop after context cancellation")
+	}
+}
+
+func TestStartLibraryRefreshRetriesUntilFirstSuccess(t *testing.T) {
+	withAllure(t, testStartLibraryRefreshRetriesUntilFirstSuccess)
+}
+
+func testStartLibraryRefreshRetriesUntilFirstSuccess(t *testing.T) {
+	defer func(d time.Duration) { libraryRetryInterval = d }(libraryRetryInterval)
+	libraryRetryInterval = 20 * time.Millisecond
+
+	// Tautulli is down, then up without Plex (empty list), then answers
+	var calls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			_, _ = w.Write([]byte(`{"response":{"result":"success","data":[]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"response":{"result":"success","data":[{"section_id":"1","section_name":"Movies","section_type":"movie","count":"3"}]}}`))
+		}
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		StartLibraryRefresh(ctx, newTestClient(server.URL), time.Hour)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // would be several more calls at the retry interval
+	cancel()
+	<-done
+
+	if got := calls.Load(); got != 3 {
+		t.Errorf("expected 2 failures, 1 success, then the normal interval (3 calls), got %d", got)
 	}
 }
