@@ -37,9 +37,9 @@ type Config struct {
 func LoadConfig(version string) Config {
 	l := &loader{}
 	return Config{
-		TautulliURL:                    getEnv("TAUTULLI_URL", "http://127.0.0.1:8181"),
-		TautulliAPIKey:                 getEnv("TAUTULLI_APIKEY", ""),
-		TautulliBasePath:               getEnv("TAUTULLI_BASE_PATH", ""),
+		TautulliURL:                    strings.TrimRight(strings.TrimSpace(getEnv("TAUTULLI_URL", "http://127.0.0.1:8181")), "/"),
+		TautulliAPIKey:                 strings.TrimSpace(getEnv("TAUTULLI_APIKEY", "")),
+		TautulliBasePath:               normalizeBasePath(getEnv("TAUTULLI_BASE_PATH", "")),
 		TautulliTimeout:                l.duration("TAUTULLI_TIMEOUT", 5*time.Second),
 		TautulliVerifySSL:              l.boolean("TAUTULLI_VERIFY_SSL", true),
 		TautulliCAFile:                 strings.TrimSpace(getEnv("TAUTULLI_CA_FILE", "")),
@@ -141,6 +141,16 @@ func (l *loader) port(key string, defaultValue int) int {
 		return defaultValue
 	}
 	return value
+}
+
+// normalizeBasePath returns "" or a path with one leading slash and no trailing
+// one, ready to be appended to TautulliURL.
+func normalizeBasePath(raw string) string {
+	path := strings.Trim(strings.TrimSpace(raw), "/")
+	if path == "" {
+		return ""
+	}
+	return "/" + path
 }
 
 // Helper functions for environment variables
