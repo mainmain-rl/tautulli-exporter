@@ -158,7 +158,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - **Caller:** `main()` in a goroutine
 
 ### `metrics.StartLibraryRefresh(ctx, client, interval)`
-- Runs `RefreshLibraryMetrics` (`get_libraries` → `tautulli_library_*`) immediately, then every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`
+- Runs `RefreshLibraryMetrics` (`get_libraries` → `tautulli_library_*`) immediately, then every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`; until the first success it retries every 30s (`libraryRetryInterval`)
 - A failure (here or in `server_status`) keeps the previous values and increments `tautulli_scrape_errors_total{cmd=…}`; it never changes `tautulli_up` or `/ready`, which follow `get_activity` only
 - **Caller:** `main()` in a goroutine
 

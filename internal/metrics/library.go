@@ -22,6 +22,10 @@ const (
 // is provided.
 const DefaultLibraryRefreshInterval = 10 * time.Minute
 
+// libraryRetryInterval is the poll interval until get_libraries first
+// succeeds. A variable so that tests can shorten it.
+var libraryRetryInterval = 30 * time.Second
+
 // LibraryLabelNames are the labels of the tautulli_library_* metrics.
 var LibraryLabelNames = []string{"section_id", "library", "section_type"}
 
@@ -55,7 +59,8 @@ func init() {
 }
 
 // StartLibraryRefresh polls the Plex libraries (get_libraries) now and then
-// at the given interval, until ctx is cancelled. Library counts change slowly
+// at the given interval, until ctx is cancelled. Until the first success it
+// retries every libraryRetryInterval, in case Tautulli starts late. Library counts change slowly
 // and get_libraries queries Plex for every library, so this loop runs much
 // less often than StartAutoRefresh.
 func StartLibraryRefresh(ctx context.Context, c *client.TautulliClient, interval time.Duration) {
@@ -64,11 +69,15 @@ func StartLibraryRefresh(ctx context.Context, c *client.TautulliClient, interval
 	}
 	scrapeErrorsTotal.WithLabelValues(client.CmdGetLibraries) // exported from the start, at 0
 
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(min(libraryRetryInterval, interval))
 	defer ticker.Stop()
 
+	loaded := false
 	for {
-		RefreshLibraryMetrics(ctx, c)
+		if err := RefreshLibraryMetrics(ctx, c); err == nil && !loaded {
+			loaded = true
+			ticker.Reset(interval)
+		}
 
 		select {
 		case <-ctx.Done():
@@ -81,16 +90,16 @@ func StartLibraryRefresh(ctx context.Context, c *client.TautulliClient, interval
 // RefreshLibraryMetrics updates the tautulli_library_* metrics. A failure
 // keeps the previous values and counts an error for get_libraries; it never
 // changes tautulli_up, which reflects get_activity only.
-func RefreshLibraryMetrics(ctx context.Context, c *client.TautulliClient) {
+func RefreshLibraryMetrics(ctx context.Context, c *client.TautulliClient) error {
 	libraries, err := c.GetLibraries(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			slog.Debug("Tautulli library scrape cancelled", "error", err)
-			return
+			return err
 		}
 		slog.Error("Failed to fetch libraries from Tautulli", "error", err)
 		scrapeErrorsTotal.WithLabelValues(client.CmdGetLibraries).Inc()
-		return
+		return err
 	}
 
 	libraryItems.Reset()
@@ -111,6 +120,7 @@ func RefreshLibraryMetrics(ctx context.Context, c *client.TautulliClient) {
 		}
 	}
 	slog.Debug("Tautulli library scrape succeeded", "libraries", len(libraries))
+	return nil
 }
 
 // refreshServerStatus updates tautulli_plex_server_up. server_status only
