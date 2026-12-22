@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -60,9 +61,9 @@ func init() {
 
 // StartLibraryRefresh polls the Plex libraries (get_libraries) now and then
 // at the given interval, until ctx is cancelled. Until the first success it
-// retries every libraryRetryInterval, in case Tautulli starts late. Library counts change slowly
-// and get_libraries queries Plex for every library, so this loop runs much
-// less often than StartAutoRefresh.
+// retries every libraryRetryInterval, in case Tautulli or Plex starts late.
+// Library counts change slowly and get_libraries queries Plex for every
+// library, so this loop runs much less often than StartAutoRefresh.
 func StartLibraryRefresh(ctx context.Context, c *client.TautulliClient, interval time.Duration) {
 	if interval <= 0 {
 		interval = DefaultLibraryRefreshInterval
@@ -72,10 +73,8 @@ func StartLibraryRefresh(ctx context.Context, c *client.TautulliClient, interval
 	ticker := time.NewTicker(min(libraryRetryInterval, interval))
 	defer ticker.Stop()
 
-	loaded := false
 	for {
-		if err := RefreshLibraryMetrics(ctx, c); err == nil && !loaded {
-			loaded = true
+		if err := RefreshLibraryMetrics(ctx, c); err == nil {
 			ticker.Reset(interval)
 		}
 
@@ -92,6 +91,10 @@ func StartLibraryRefresh(ctx context.Context, c *client.TautulliClient, interval
 // changes tautulli_up, which reflects get_activity only.
 func RefreshLibraryMetrics(ctx context.Context, c *client.TautulliClient) error {
 	libraries, err := c.GetLibraries(ctx)
+	if err == nil && len(libraries) == 0 {
+		// Tautulli answers "success" with an empty list when Plex is unreachable
+		err = errors.New("no libraries returned, Plex may be down")
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			slog.Debug("Tautulli library scrape cancelled", "error", err)

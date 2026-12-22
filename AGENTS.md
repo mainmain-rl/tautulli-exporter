@@ -160,6 +160,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 
 ### `metrics.StartLibraryRefresh(ctx, client, interval)`
 - Runs `RefreshLibraryMetrics` (`get_libraries` → `tautulli_library_*`) immediately, then every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`; until the first success it retries every 30s (`libraryRetryInterval`)
+- An empty library list counts as a failure: Tautulli answers that when Plex is unreachable
 - A failure (here or in `server_status`) keeps the previous values and increments `tautulli_scrape_errors_total{cmd=…}`; it never changes `tautulli_up` or `/ready`, which follow `get_activity` only
 - `tautulli_plex_server_up` is only meaningful while Tautulli answers: alert on `tautulli_up == 1 and tautulli_plex_server_up == 0`
 - **Caller:** `main()` in a goroutine

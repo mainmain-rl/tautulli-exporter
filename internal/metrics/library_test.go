@@ -191,14 +191,17 @@ func testStartLibraryRefreshRetriesUntilFirstSuccess(t *testing.T) {
 	defer func(d time.Duration) { libraryRetryInterval = d }(libraryRetryInterval)
 	libraryRetryInterval = 20 * time.Millisecond
 
-	// Tautulli fails the first two calls, then answers
+	// Tautulli is down, then up without Plex (empty list), then answers
 	var calls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if calls.Add(1) <= 2 {
+		switch calls.Add(1) {
+		case 1:
 			w.WriteHeader(http.StatusServiceUnavailable)
-			return
+		case 2:
+			_, _ = w.Write([]byte(`{"response":{"result":"success","data":[]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"response":{"result":"success","data":[{"section_id":"1","section_name":"Movies","section_type":"movie","count":"3"}]}}`))
 		}
-		_, _ = w.Write([]byte(`{"response":{"result":"success","data":[]}}`))
 	}))
 	defer server.Close()
 
