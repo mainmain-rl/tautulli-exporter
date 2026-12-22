@@ -313,7 +313,8 @@ func probe(target string, timeout time.Duration) error {
 // all, since there is no reliable way to find a password in it.
 func loggableURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	// An "@" outside the credentials: "user:123/x@host" parses as host "user", port 123
+	if err != nil || u.Host == "" || (u.User == nil && strings.Contains(raw, "@")) {
 		return "(invalid URL)"
 	}
 	return u.Redacted()

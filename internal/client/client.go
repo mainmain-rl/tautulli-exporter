@@ -160,7 +160,8 @@ func (c *TautulliClient) call(ctx context.Context, cmd string, out any) error {
 		c.config.TautulliURL, c.config.TautulliBasePath, query.Encode())
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
-	if err != nil || req.URL.Host == "" {
+	// An "@" outside the credentials: "user:123/x@host" parses as host "user", port 123
+	if err != nil || req.URL.Host == "" || (req.URL.User == nil && strings.Contains(c.config.TautulliURL, "@")) {
 		// Drop the cause: it can quote any part of the URL, password included
 		return errors.New("failed to create request: invalid TAUTULLI_URL or TAUTULLI_BASE_PATH")
 	}

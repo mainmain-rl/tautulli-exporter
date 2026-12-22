@@ -360,6 +360,7 @@ func TestLoggableURLHidesPassword(t *testing.T) {
 		"http://user:s3cret%zz@tautulli": "(invalid URL)",
 		"user:s3cret@tautulli:8181":      "(invalid URL)", // scheme forgotten
 		"http://user:s3cret/x@tautulli":  "(invalid URL)", // unescaped slash
+		"http://user:123/x@tautulli":     "(invalid URL)", // same, read as port 123
 	} {
 		if got := loggableURL(raw); got != expected {
 			t.Errorf("loggableURL(%q) = %q, expected %q", raw, got, expected)

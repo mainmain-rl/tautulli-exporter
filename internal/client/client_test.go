@@ -451,6 +451,7 @@ func testErrorsHideURLPassword(t *testing.T) {
 		"http://user:s3cret%zz@127.0.0.1:1",
 		"http://user:s3cret/x@127.0.0.1:1",
 		"user:s3cret@127.0.0.1:1",
+		"http://127.0.0.1:1/s3cret@tautulli", // digits then a slash: read as a port
 	} {
 		_, err := testClient(rawURL).GetActivity(context.Background())
 		if err == nil {
