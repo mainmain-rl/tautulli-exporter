@@ -36,8 +36,9 @@ concurrency:
 
 env:
   RETENTION: 30 days
-  # Released tags: X.Y.Z, X.Y and latest
-  RELEASE_TAGS: '^(latest|[0-9]+\.[0-9]+(\.[0-9]+)?)$'
+  # Released tags: X.Y.Z, X.Y and latest. No nested quantifier such as
+  # (\.[0-9]+)?: the cleanup action rejects it as ReDoS-prone.
+  RELEASE_TAGS: '^(latest|[0-9]+\.[0-9]+|[0-9]+\.[0-9]+\.[0-9]+)$'
 
 jobs:
   cleanup:
