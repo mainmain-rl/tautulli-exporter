@@ -440,3 +440,25 @@ func testAPIErrorStatusReportsMessage(t *testing.T) {
 		t.Errorf("expected the bare status code for a non-JSON body, got %v", err)
 	}
 }
+
+func TestErrorsHideURLPassword(t *testing.T) {
+	withAllure(t, testErrorsHideURLPassword)
+}
+
+func testErrorsHideURLPassword(t *testing.T) {
+	for _, rawURL := range []string{
+		"http://user:s3cret@127.0.0.1:1",
+		"http://user:s3cret%zz@127.0.0.1:1",
+		"http://user:s3cret/x@127.0.0.1:1",
+		"user:s3cret@127.0.0.1:1",
+		"http://127.0.0.1:1/s3cret@tautulli", // digits then a slash: read as a port
+	} {
+		_, err := testClient(rawURL).GetActivity(context.Background())
+		if err == nil {
+			t.Fatalf("%s: expected an error", rawURL)
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: error leaks the password: %v", rawURL, err)
+		}
+	}
+}
