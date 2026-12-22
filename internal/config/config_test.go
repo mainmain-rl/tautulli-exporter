@@ -262,3 +262,29 @@ func testLoaderBoolean(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfigNormalizesConnectionSettings(t *testing.T) {
+	withAllure(t, testLoadConfigNormalizesConnectionSettings)
+}
+
+func testLoadConfigNormalizesConnectionSettings(t *testing.T) {
+	t.Setenv("TAUTULLI_URL", " http://tautulli:8181// \n")
+	t.Setenv("TAUTULLI_APIKEY", " secret\n")
+
+	for raw, expected := range map[string]string{
+		"": "", "/": "", " \n": "",
+		"tautulli": "/tautulli", "/tautulli": "/tautulli", " //tautulli/ \n": "/tautulli", "a/b/": "/a/b",
+	} {
+		t.Setenv("TAUTULLI_BASE_PATH", raw)
+		cfg := LoadConfig("test")
+		if cfg.TautulliBasePath != expected {
+			t.Errorf("base path %q: expected %q, got %q", raw, expected, cfg.TautulliBasePath)
+		}
+		if cfg.TautulliURL != "http://tautulli:8181" {
+			t.Errorf("expected a trimmed URL, got %q", cfg.TautulliURL)
+		}
+		if cfg.TautulliAPIKey != "secret" {
+			t.Errorf("expected a trimmed API key, got %q", cfg.TautulliAPIKey)
+		}
+	}
+}
