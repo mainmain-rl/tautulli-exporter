@@ -119,6 +119,8 @@ Each image also carries an SBOM and a SLSA provenance attestation.
 
 Both probes use `/health` on purpose. In a sidecar, a failing `/ready` (a wrong API key, for example) would mark the whole pod NotReady and cut Service traffic to Tautulli too. To detect scrape failures, alert on `tautulli_up == 0`.
 
+When Tautulli cannot be reached, stream and bandwidth metrics drop to 0 and session and user series disappear, while `tautulli_plex_server_up` keeps its last value (0 before the first answer). To detect that Plex itself is down, alert on `tautulli_up == 1 and tautulli_plex_server_up == 0`.
+
 If the exporter runs in its own pod, `/ready` can be its readiness probe. Prometheus must then not scrape it through the Service address, or it loses `/metrics` (and `tautulli_up 0`) whenever a scrape of Tautulli fails.
 
 ## Upgrading to 2.4

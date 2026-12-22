@@ -350,12 +350,19 @@ func RefreshMetrics(ctx context.Context, c *client.TautulliClient) {
 		up.Set(0)
 		scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity).Inc()
 		recordScrape(time.Now(), err)
+		setActivityMetrics(&client.TautulliActivity{}) // who is watching is unknown: do not export stale streams
 		return
 	}
 
 	up.Set(1)
 	recordScrape(time.Now(), nil)
 	slog.Debug("Tautulli scrape succeeded", "streams", asInt(activity.StreamCount, 0), "sessions", len(activity.Sessions))
+	setActivityMetrics(activity)
+}
+
+// setActivityMetrics replaces the stream, bandwidth, session and user metrics.
+// An empty activity sets them to 0 and removes every session and user series.
+func setActivityMetrics(activity *client.TautulliActivity) {
 	streamCount.Set(float64(asInt(activity.StreamCount, 0)))
 	streamCountTranscode.Set(float64(asInt(activity.StreamCountTranscode, 0)))
 	streamCountDirectPlay.Set(float64(asInt(activity.StreamCountDirectPlay, 0)))

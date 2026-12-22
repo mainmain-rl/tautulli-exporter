@@ -20,11 +20,13 @@ on:
 permissions:
   contents: read
 
-# A newer push to main replaces a candidate still waiting for approval: the
-# release is always cut from the latest main.
+# Never cancel a run: interrupting `promote` between the image tags and the git
+# tag would let the next run publish another image under the same version. A
+# newer push waits; to release it instead of the candidate waiting for approval,
+# reject that candidate.
 concurrency:
   group: release
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   plan:
