@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -308,6 +309,16 @@ func probe(target string, timeout time.Duration) error {
 	return nil
 }
 
+// loggableURL masks the password of a URL. An invalid URL is not returned at
+// all, since there is no reliable way to find a password in it.
+func loggableURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "(invalid URL)"
+	}
+	return u.Redacted()
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(runHealthcheck(os.Args[2:], os.Stderr))
@@ -382,7 +393,7 @@ func main() {
 
 	logger.Info("Thanks to use Tautulli Exporter!", "repository", "https://github.com/mainmain-rl/tautulli-exporter")
 	logger.Info("Starting tautulli-exporter", "version", cfg.Version)
-	logger.Info("Tautulli instance target", "url", cfg.TautulliURL)
+	logger.Info("Tautulli instance target", "url", loggableURL(cfg.TautulliURL))
 	logger.Info("Tautulli refresh interval", "interval", cfg.TautulliRefreshInterval.String(),
 		"library_interval", cfg.TautulliLibraryRefreshInterval.String())
 	if len(hiddenLabels) > 0 {

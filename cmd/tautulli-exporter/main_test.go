@@ -352,3 +352,17 @@ func TestRunHealthcheck(t *testing.T) {
 		t.Errorf("expected exit code 1 once the server is down, got %d (%s)", code, stderr.String())
 	}
 }
+
+func TestLoggableURLHidesPassword(t *testing.T) {
+	for raw, expected := range map[string]string{
+		"http://tautulli:8181":           "http://tautulli:8181",
+		"http://user:s3cret@tautulli":    "http://user:xxxxx@tautulli",
+		"http://user:s3cret%zz@tautulli": "(invalid URL)",
+		"user:s3cret@tautulli:8181":      "(invalid URL)", // scheme forgotten
+		"http://user:s3cret/x@tautulli":  "(invalid URL)", // unescaped slash
+	} {
+		if got := loggableURL(raw); got != expected {
+			t.Errorf("loggableURL(%q) = %q, expected %q", raw, got, expected)
+		}
+	}
+}
