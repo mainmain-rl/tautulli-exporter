@@ -341,6 +341,18 @@ Releases are automated with [Release Please](https://github.com/googleapis/relea
 
 **Never push unless the user explicitly asks; never publish a release without the user's go-ahead; never push to `main` directly, under any circumstance.**
 
+## Issue Priorities
+
+Every issue gets exactly one priority label. Work on them in this order:
+
+| Label | Use it for |
+|-------|------------|
+| `must-have` | Affects most users: wrong metrics, crash, data or secret leak, broken release. Fix before the next release |
+| `should-fix` | Real problem, but limited to some setups or with a workaround. Fix soon |
+| `nice-to-have` | Cleanup, small improvement or rare case. No deadline |
+
+Type labels (`bug`, `enhancement`, `documentation`…) can be added next to the priority.
+
 ## Pre-commit Hooks
 
 Run `pre-commit run --all-files` before committing:
