@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.4.0](https://github.com/mainmain-rl/tautulli-exporter/compare/v2.3.0...v2.4.0) (2026-12-22)
+
+
+### Features
+
+* add a /ready endpoint reflecting Tautulli scrape health ([#59](https://github.com/mainmain-rl/tautulli-exporter/issues/59)) ([c4fa4be](https://github.com/mainmain-rl/tautulli-exporter/commit/c4fa4be861b50de1189f0ee8e2eaefede3429b7e)), refs [#35](https://github.com/mainmain-rl/tautulli-exporter/issues/35)
+* distroless image with a built-in healthcheck ([#60](https://github.com/mainmain-rl/tautulli-exporter/issues/60)) ([d6b77cb](https://github.com/mainmain-rl/tautulli-exporter/commit/d6b77cb8e2d7512fe252b5bda714e9e69b3d4a11))
+* library and Plex server metrics ([#61](https://github.com/mainmain-rl/tautulli-exporter/issues/61)) ([4f29dca](https://github.com/mainmain-rl/tautulli-exporter/commit/4f29dcaa69026f64630b1c142a580e77390ea164))
+
+
+### Bug Fixes
+
+* **grafana:** readable legends in the Who's streaming row ([#65](https://github.com/mainmain-rl/tautulli-exporter/issues/65)) ([e3796c2](https://github.com/mainmain-rl/tautulli-exporter/commit/e3796c2ec421e5a0b622272fdd79fbf7ce8d29b9))
+
 ## [2.3.0](https://github.com/mainmain-rl/tautulli-exporter/compare/v2.2.0...v2.3.0) (2026-12-17)
 
 
