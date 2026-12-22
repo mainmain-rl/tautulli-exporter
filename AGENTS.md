@@ -313,6 +313,14 @@ export TAUTULLI_APIKEY="your_api_key"
 
 [Dependabot](.github/dependabot.yml) opens weekly PRs for Go modules, GitHub Actions (SHA pins included) and the Dockerfile base images. Minor/patch updates are grouped per ecosystem; major updates come one per PR. Tools pinned in `mise.toml` (Go, golangci-lint, gofumpt, pre-commit) are not covered and are bumped by hand.
 
+## Working on Issues
+
+**One issue = one branch = one pull request.** Never group several issues in a global PR, even when they are small, related or requested together.
+
+- Create each branch from an up-to-date `main`, with only the changes (code, tests, docs) that its issue needs.
+- Put `Closes #N` in the PR description, and use a conventional PR title: each fix then gets its own changelog entry and can be reviewed or reverted alone.
+- If two issues touch the same lines, still open two PRs: mention the dependency in the second one and rebase it once the first is merged.
+
 ## Dev Releases (Preview Images)
 
 **To build a dev Docker image, the branch name must begin with `dev`** (`dev-*` or `dev/*` — enforced by the `build_and_push_dev` workflow trigger `branches: [dev-*,dev/*]`). The workflow publishes an image tagged with the branch name to GHCR on every push, e.g. branch `dev-my-fix` → `ghcr.io/mainmain-rl/tautulli-exporter:dev-my-fix`.
