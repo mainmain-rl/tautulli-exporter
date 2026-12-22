@@ -259,7 +259,7 @@ spec:
               key: apikey
       readinessProbe:
         httpGet:
-          path: /ready
+          path: /health
           port: 9105
       livenessProbe:
         httpGet:
@@ -269,6 +269,7 @@ spec:
 
 **Notes:**
 - Run as a sidecar next to the Tautulli container (same pod)
+- Both probes use `/health` on purpose: in a sidecar, a failing `/ready` would mark the whole pod NotReady and cut Service traffic to Tautulli too. `/ready` only suits an exporter in its own pod
 - Use `127.0.0.1` for internal service communication
 - API key should be in a Kubernetes secret
 
