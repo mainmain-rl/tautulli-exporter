@@ -13,6 +13,7 @@ import (
 	"tautulli-exporter/internal/client"
 
 	allure "github.com/allure-framework/allure-go/commons/gotest"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -300,6 +301,13 @@ func TestRefreshMetricsFailure(t *testing.T) {
 }
 
 func testRefreshMetricsFailure(t *testing.T) {
+	// Start from an active stream, which must not outlive the failure
+	setActivityMetrics(&client.TautulliActivity{
+		StreamCount: 1, StreamCountTranscode: 1, StreamCountDirectPlay: 1, StreamCountDirectStream: 1,
+		TotalBandwidth: 100, LanBandwidth: 100, WanBandwidth: 100,
+		Sessions: []client.Session{{SessionKey: "1", User: "alice", Bandwidth: 100}},
+	})
+
 	// Unreachable address makes GetActivity fail.
 	c := client.NewTautulliClient(client.Config{
 		TautulliURL:     "http://127.0.0.1:1",
@@ -311,6 +319,19 @@ func testRefreshMetricsFailure(t *testing.T) {
 
 	if got := testutil.ToFloat64(up); got != 0 {
 		t.Errorf("Expected tautulli_up=0 after failed scrape, got %v", got)
+	}
+	for _, gauge := range []prometheus.Gauge{
+		streamCount, streamCountTranscode, streamCountDirectPlay, streamCountDirectStream,
+		bandwidthTotalKbps, bandwidthLanKbps, bandwidthWanKbps,
+	} {
+		if got := testutil.ToFloat64(gauge); got != 0 {
+			t.Errorf("Expected %s to be 0 after a failed scrape, got %v", gauge.Desc(), got)
+		}
+	}
+	for _, vec := range []*prometheus.GaugeVec{sessionBandwidthKbps, userStreamCount, userBandwidthKbps} {
+		if got := testutil.CollectAndCount(vec); got != 0 {
+			t.Errorf("Expected no session or user series after a failed scrape, got %d", got)
+		}
 	}
 }
 
@@ -400,7 +421,10 @@ func TestRefreshMetricsCancelledContext(t *testing.T) {
 }
 
 func testRefreshMetricsCancelledContext(t *testing.T) {
-	server := newActivityServer(t, map[string]interface{}{"stream_count": float64(1)}, nil)
+	server := newActivityServer(t, map[string]interface{}{
+		"stream_count": float64(1),
+		"sessions":     []interface{}{map[string]interface{}{"session_key": "1", "user": "alice"}},
+	}, nil)
 	defer server.Close()
 
 	c := client.NewTautulliClient(client.Config{
@@ -419,6 +443,12 @@ func testRefreshMetricsCancelledContext(t *testing.T) {
 
 	if got := testutil.ToFloat64(up); got != 1 {
 		t.Errorf("A cancelled scrape should not flip tautulli_up to 0, got %v", got)
+	}
+	if got := testutil.ToFloat64(streamCount); got != 1 {
+		t.Errorf("A cancelled scrape should keep the stream count, got %v", got)
+	}
+	if got := testutil.CollectAndCount(sessionBandwidthKbps); got != 1 {
+		t.Errorf("A cancelled scrape should keep the session series, got %d", got)
 	}
 	if got := testutil.ToFloat64(scrapeErrorsTotal.WithLabelValues(client.CmdGetActivity)); got != errorsBefore {
 		t.Errorf("A cancelled scrape should not count as an error (%v -> %v)", errorsBefore, got)

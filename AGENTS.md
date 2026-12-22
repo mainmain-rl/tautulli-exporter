@@ -150,6 +150,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 - Updates all Prometheus gauges
 - Resets session bandwidth gauge vector before updating
 - Records the outcome (`metrics.LastScrapeStatus()`: last scrape, last success, last error) for `/ready`; a cancelled scrape is not recorded
+- On failure, sets the stream and bandwidth gauges to 0 and clears the session and user series (`setActivityMetrics` with an empty activity); a cancelled scrape changes nothing
 - **Caller:** `metrics.StartAutoRefresh()` (background loop)
 
 ### `metrics.StartAutoRefresh(ctx, client, interval)`
@@ -160,6 +161,7 @@ All configuration is via environment variables. See [`.env.example`](.env.exampl
 ### `metrics.StartLibraryRefresh(ctx, client, interval)`
 - Runs `RefreshLibraryMetrics` (`get_libraries` → `tautulli_library_*`) immediately, then every `TAUTULLI_LIBRARY_REFRESH_INTERVAL`
 - A failure (here or in `server_status`) keeps the previous values and increments `tautulli_scrape_errors_total{cmd=…}`; it never changes `tautulli_up` or `/ready`, which follow `get_activity` only
+- `tautulli_plex_server_up` is only meaningful while Tautulli answers: alert on `tautulli_up == 1 and tautulli_plex_server_up == 0`
 - **Caller:** `main()` in a goroutine
 
 ### `main()`
