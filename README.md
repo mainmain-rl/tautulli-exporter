@@ -112,10 +112,20 @@ Each image also carries an SBOM and a SLSA provenance attestation.
           name: tautulli-exporter
           key: apikey
   readinessProbe:
-    httpGet: { path: /ready, port: 9105 }
+    httpGet: { path: /health, port: 9105 }
   livenessProbe:
     httpGet: { path: /health, port: 9105 }
 ```
+
+Both probes use `/health` on purpose. In a sidecar, a failing `/ready` (a wrong API key, for example) would mark the whole pod NotReady and cut Service traffic to Tautulli too. To detect scrape failures, alert on `tautulli_up == 0`.
+
+If the exporter runs in its own pod, `/ready` can be its readiness probe. Prometheus must then not scrape it through the Service address, or it loses `/metrics` (and `tautulli_up 0`) whenever a scrape of Tautulli fails.
+
+## Upgrading to 2.4
+
+- **`tautulli_scrape_errors_total` has a new `cmd` label** (`get_activity`, `server_status`, `get_libraries`). To count only what it counted before, use `tautulli_scrape_errors_total{cmd="get_activity"}`; for a single total, use `sum without (cmd) (tautulli_scrape_errors_total)`.
+- **The Docker image no longer has a shell or `wget`.** Remove custom health checks that rely on them: the image has its own. To define one anyway, use `["CMD", "/app/tautulli-exporter", "healthcheck"]`.
+- **The container runs as UID `65532`** (it was `nobody`). If you use `TAUTULLI_CA_FILE`, make sure this user can read the file.
 
 ## Building and Running Locally
 
