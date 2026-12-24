@@ -10,6 +10,10 @@ name: Release
 #                                                                      is retagged X.Y.Z / X.Y / latest,
 #                                                                      tag vX.Y.Z + GitHub Release
 #
+# While the candidate waits for approval, an issue labelled "release-candidate"
+# asks the repository owner to test it and links to the run to approve
+# (validation-issue). It is closed once the run ends (close-validation-issue).
+#
 # On every other push to main, `plan` finds that the manifest version is
 # already tagged and the run stops there.
 on:
@@ -169,6 +173,90 @@ jobs:
           gh release create "v${RC}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "v${RC}" --notes-file notes.md --prerelease --latest=false
 
+  # Not needed by promote: a failure here must not block the release.
+  validation-issue:
+    needs: [plan, candidate, prerelease]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    outputs:
+      number: ${{ steps.issue.outputs.number }}
+    steps:
+      - name: Open the issue asking to test and approve the candidate
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC: ${{ needs.plan.outputs.rc }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          IMAGE: ${{ needs.candidate.outputs.image }}
+          DIGEST: ${{ needs.candidate.outputs.digest }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Test and approve release candidate v${RC}"
+          gh label create release-candidate --repo "$GITHUB_REPOSITORY" --color FBCA04 \
+            --description "Release candidate waiting for validation" --force
+
+          cat > body.md <<BODY
+          **v${RC}** passed the automated checks and is waiting for your approval before it becomes **v${VERSION}**.
+
+          ### 👉 [Approve or reject it in the Release workflow](${RUN_URL})
+
+          On that page: **Review deployments**, tick \`production\`, then **Approve and deploy** or **Reject**.
+
+          ## To test
+
+          - Image: \`${IMAGE}:${RC}\`
+          - Digest: \`${DIGEST}\`
+          - Changes: [pre-release v${RC}](${REPO_URL}/releases/tag/v${RC}), [CHANGELOG](${REPO_URL}/blob/${GITHUB_SHA}/CHANGELOG.md)
+
+          Run it against your Tautulli, then check the endpoints from another terminal:
+
+          \`\`\`bash
+          docker run --rm -p 9105:9105 \\
+            -e TAUTULLI_URL=http://YOUR_TAUTULLI:8181 \\
+            -e TAUTULLI_APIKEY=YOUR_API_KEY \\
+            ${IMAGE}:${RC}
+          \`\`\`
+
+          \`\`\`bash
+          curl -s http://localhost:9105/health
+          curl -s http://localhost:9105/ready
+          curl -s http://localhost:9105/metrics | grep '^tautulli_'
+          \`\`\`
+
+          ## Checklist
+
+          - [ ] \`/health\` reports version ${VERSION}
+          - [ ] \`/ready\` answers 200 and \`tautulli_up\` is 1
+          - [ ] Streams and libraries match what Tautulli shows
+          - [ ] The release is approved or rejected in the workflow
+
+          This issue closes by itself when the workflow run ends.
+          BODY
+
+          # Older candidates can no longer be approved. A re-run of this job
+          # reuses the issue it already opened.
+          number=""
+          gh issue list --repo "$GITHUB_REPOSITORY" --label release-candidate --state open --limit 100 \
+            --json number,title --jq '.[] | [.number, .title] | @tsv' > open.tsv
+          while IFS=$'\t' read -r n t; do
+            if [ "$t" = "$title" ]; then
+              number="$n"
+            elif [[ "$t" == "Test and approve release candidate v"* ]]; then
+              gh issue close "$n" --repo "$GITHUB_REPOSITORY" --reason "not planned" \
+                --comment "Replaced by v${RC}."
+            fi
+          done < open.tsv
+
+          if [ -z "$number" ]; then
+            url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md \
+              --label release-candidate --assignee "$GITHUB_REPOSITORY_OWNER")"
+            number="${url##*/}"
+          fi
+          echo "number=${number}" >> "$GITHUB_OUTPUT"
+          echo "### ⏸ v${RC} is waiting for approval: ${REPO_URL}/issues/${number}" >> "$GITHUB_STEP_SUMMARY"
+
   promote:
     needs: [plan, candidate, prerelease]
     runs-on: ubuntu-latest
@@ -272,3 +360,37 @@ jobs:
             echo "- Image: \`${IMAGE}:${VERSION}\`, \`${VERSION%.*}\`, \`latest\`"
             echo "- Digest: \`${DIGEST}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  close-validation-issue:
+    needs: [plan, validation-issue, promote]
+    # always(): also when the candidate is rejected or the run is cancelled.
+    if: always() && needs.validation-issue.outputs.number != ''
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close the validation issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ needs.validation-issue.outputs.number }}
+          RESULT: ${{ needs.promote.result }}
+          RC: ${{ needs.plan.outputs.rc }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          case "$RESULT" in
+            success)
+              reason="completed"
+              comment="v${RC} was approved and published as [v${VERSION}](${REPO_URL}/releases/tag/v${VERSION})."
+              ;;
+            cancelled)
+              reason="not planned"
+              comment="The run was cancelled before v${RC} was published: ${RUN_URL}"
+              ;;
+            *)
+              reason="not planned"
+              comment="v${RC} was not published: it was rejected, or the promotion failed. See ${RUN_URL}"
+              ;;
+          esac
+          gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY" --reason "$reason" --comment "$comment"
