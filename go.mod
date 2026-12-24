@@ -2,7 +2,7 @@ module tautulli-exporter
 
 go 1.26.0
 
-toolchain go1.26.12
+toolchain go1.27.5
 
 require (
 	github.com/allure-framework/allure-go/commons v1.3.1
