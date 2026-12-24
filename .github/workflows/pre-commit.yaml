@@ -28,13 +28,13 @@ jobs:
           install_args: go pre-commit golangci-lint gofumpt
 
       - name: 💾 Caching for pre-commit
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ runner.os }}-${{ hashFiles('mise.toml', '.pre-commit-config.yaml') }}
 
       - name: 💾 Caching for Go modules and build
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/go/pkg/mod
