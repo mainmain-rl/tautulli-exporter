@@ -348,7 +348,13 @@ Releases are automated with [Release Please](https://github.com/googleapis/relea
 
 **Setup (once):** environment `production` with at least one required reviewer and deployments limited to `main` (the workflow refuses to release otherwise), and a `RELEASE_PLEASE_TOKEN` secret (fine-grained PAT or GitHub App token with Contents + Pull requests write) so the release PR triggers the required checks.
 
-**Manual fallback:** pushing an annotated tag `vX.Y.Z` (or `vX.Y.Z-suffix` for a pre-release) still runs `build_and_push_tag`, which builds, publishes and creates the GitHub Release. Tags created by the `release` workflow use the default token and do not trigger it.
+**Manual fallback:** pushing an annotated tag `vX.Y.Z` (or `vX.Y.Z-suffix` for a pre-release) still runs `build_and_push_tag`, which builds, publishes and creates the GitHub Release. Tags created by the `release` workflow use the default token and do not trigger it. It never moves the `latest` image tag, because the version may be a patch of an older one. If the new version should become `latest`, move it by hand:
+
+```bash
+docker buildx imagetools create \
+  --tag ghcr.io/mainmain-rl/tautulli-exporter:latest \
+  ghcr.io/mainmain-rl/tautulli-exporter:X.Y.Z
+```
 
 **Never push unless the user explicitly asks; never publish a release without the user's go-ahead; never push to `main` directly, under any circumstance.**
 
