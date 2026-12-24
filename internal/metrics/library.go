@@ -19,10 +19,6 @@ const (
 	MetricPlexServerUp       = "tautulli_plex_server_up"
 )
 
-// DefaultLibraryRefreshInterval is used when a non-positive library interval
-// is provided.
-const DefaultLibraryRefreshInterval = 10 * time.Minute
-
 // libraryRetryInterval is the poll interval until get_libraries first
 // succeeds. A variable so that tests can shorten it.
 var libraryRetryInterval = 30 * time.Second
@@ -64,10 +60,8 @@ func init() {
 // retries every libraryRetryInterval, in case Tautulli or Plex starts late.
 // Library counts change slowly and get_libraries queries Plex for every
 // library, so this loop runs much less often than StartAutoRefresh.
+// interval must be positive (the config guarantees it).
 func StartLibraryRefresh(ctx context.Context, c *client.TautulliClient, interval time.Duration) {
-	if interval <= 0 {
-		interval = DefaultLibraryRefreshInterval
-	}
 	scrapeErrorsTotal.WithLabelValues(client.CmdGetLibraries) // exported from the start, at 0
 
 	ticker := time.NewTicker(min(libraryRetryInterval, interval))
