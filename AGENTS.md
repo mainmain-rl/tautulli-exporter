@@ -183,7 +183,7 @@ Run everything with `go test -race ./...` (CI also collects coverage). Unit test
 |---------|----------------------|
 | `internal/client` | Config passthrough; `GetActivity`, `GetLibraries`, `GetServerStatus` against `httptest` servers: success, `"result": "error"`, HTTP 400 with the API message, timeout; API key escaped in the URL and redacted from errors |
 | `internal/config` | Defaults, overrides, invalid values falling back to the default with a warning (numbers, durations, ports, booleans) |
-| `internal/metrics` | Value conversions (`asFloat64`, `asInt`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels; scrape status and readiness; library and Plex server metrics (`library_test.go`: values, failures keep values and leave `tautulli_up`, loop) |
+| `internal/metrics` | Value conversions (`asFloat64`), transcode decision, session titles and labels; full `RefreshMetrics` against a mock Tautulli (success, failure, cancelled context, decimal bandwidth); `StartAutoRefresh` loop; hidden session labels; scrape status and readiness; library and Plex server metrics (`library_test.go`: values, failures keep values and leave `tautulli_up`, loop) |
 | `cmd/tautulli-exporter` | `LOG_LEVEL` parsing and filtering, `healthcheck` subcommand (URL, exit codes, timeout), routes (`/`, `/health`, `/ready`, `/metrics`, 404), `/ready` (fresh success → 200; failure, stale success, no scrape yet → 503), probes skipped in the access log |
 
 Name new tests after the behaviour they check and keep them next to the code (`*_test.go` in the same package).
