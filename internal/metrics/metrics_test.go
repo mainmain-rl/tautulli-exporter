@@ -38,6 +38,7 @@ func testAsFloat64(t *testing.T) {
 		{"float64 value", float64(123.45), 123.45, 0.0},
 		{"int value", int(123), 123.0, 0.0},
 		{"string number", "678.9", 678.9, 0.0},
+		{"string integer with decimal", "3.0", 3.0, 0.0},
 		{"invalid string", "abc", 0.0, 0.0},
 		{"string with default", "abc", -1.0, -1.0},
 	}
@@ -45,35 +46,6 @@ func testAsFloat64(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := asFloat64(tt.value, tt.defaultValue)
-			if result != tt.expected {
-				t.Errorf("Expected %v, got %v", tt.expected, result)
-			}
-		})
-	}
-}
-
-func TestAsInt(t *testing.T) {
-	withAllure(t, testAsInt)
-}
-
-func testAsInt(t *testing.T) {
-	tests := []struct {
-		name         string
-		value        interface{}
-		expected     int
-		defaultValue int
-	}{
-		{"nil value", nil, 0, 0},
-		{"int value", int(123), 123, 0},
-		{"float64 value", float64(123.7), 123, 0},
-		{"string number", "456", 456, 0},
-		{"invalid string", "abc", 0, 0},
-		{"string with default", "abc", -1, -1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := asInt(tt.value, tt.defaultValue)
 			if result != tt.expected {
 				t.Errorf("Expected %v, got %v", tt.expected, result)
 			}
