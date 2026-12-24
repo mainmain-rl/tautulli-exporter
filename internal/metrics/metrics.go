@@ -191,27 +191,6 @@ func asFloat64(value interface{}, defaultValue float64) float64 {
 	}
 }
 
-// asInt converts various types to int with a default
-func asInt(value interface{}, defaultValue int) int {
-	if value == nil {
-		return defaultValue
-	}
-
-	switch v := value.(type) {
-	case int:
-		return v
-	case float64:
-		return int(v)
-	case string:
-		if parsed, err := strconv.Atoi(v); err == nil {
-			return parsed
-		}
-		return defaultValue
-	default:
-		return defaultValue
-	}
-}
-
 // normalizeTranscodeDecision maps Tautulli's raw values to stable labels
 func normalizeTranscodeDecision(value interface{}) string {
 	if value == nil {
@@ -350,17 +329,17 @@ func RefreshMetrics(ctx context.Context, c *client.TautulliClient) {
 
 	up.Set(1)
 	recordScrape(time.Now(), nil)
-	slog.Debug("Tautulli scrape succeeded", "streams", asInt(activity.StreamCount, 0), "sessions", len(activity.Sessions))
+	slog.Debug("Tautulli scrape succeeded", "streams", asFloat64(activity.StreamCount, 0), "sessions", len(activity.Sessions))
 	setActivityMetrics(activity)
 }
 
 // setActivityMetrics replaces the stream, bandwidth, session and user metrics.
 // An empty activity sets them to 0 and removes every session and user series.
 func setActivityMetrics(activity *client.TautulliActivity) {
-	streamCount.Set(float64(asInt(activity.StreamCount, 0)))
-	streamCountTranscode.Set(float64(asInt(activity.StreamCountTranscode, 0)))
-	streamCountDirectPlay.Set(float64(asInt(activity.StreamCountDirectPlay, 0)))
-	streamCountDirectStream.Set(float64(asInt(activity.StreamCountDirectStream, 0)))
+	streamCount.Set(asFloat64(activity.StreamCount, 0))
+	streamCountTranscode.Set(asFloat64(activity.StreamCountTranscode, 0))
+	streamCountDirectPlay.Set(asFloat64(activity.StreamCountDirectPlay, 0))
+	streamCountDirectStream.Set(asFloat64(activity.StreamCountDirectStream, 0))
 	bandwidthTotalKbps.Set(asFloat64(activity.TotalBandwidth, 0))
 	bandwidthLanKbps.Set(asFloat64(activity.LanBandwidth, 0))
 	bandwidthWanKbps.Set(asFloat64(activity.WanBandwidth, 0))
