@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.4.1](https://github.com/mainmain-rl/tautulli-exporter/compare/v2.4.0...v2.4.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* clear streams and sessions when Tautulli is down ([#83](https://github.com/mainmain-rl/tautulli-exporter/issues/83)) ([5e45571](https://github.com/mainmain-rl/tautulli-exporter/commit/5e45571418d20f713bf2dd701d377fc69cd20da0)), refs [#72](https://github.com/mainmain-rl/tautulli-exporter/issues/72)
+* hide the password of TAUTULLI_URL in logs and errors ([#81](https://github.com/mainmain-rl/tautulli-exporter/issues/81)) ([bfbe6f8](https://github.com/mainmain-rl/tautulli-exporter/commit/bfbe6f8a539506fd5fcaaf64747682c5cef428c6))
+* normalize TAUTULLI_URL, TAUTULLI_APIKEY and TAUTULLI_BASE_PATH ([#84](https://github.com/mainmain-rl/tautulli-exporter/issues/84)) ([494ad57](https://github.com/mainmain-rl/tautulli-exporter/commit/494ad57a5f667e4c966d16d0c5b8c31a098b58ce)), refs [#73](https://github.com/mainmain-rl/tautulli-exporter/issues/73)
+* retry get_libraries until the first success ([#82](https://github.com/mainmain-rl/tautulli-exporter/issues/82)) ([0ad1f32](https://github.com/mainmain-rl/tautulli-exporter/commit/0ad1f3249a425e495f1701ed69a0c7dabe8fb85a))
+
 ## [2.4.0](https://github.com/mainmain-rl/tautulli-exporter/compare/v2.3.0...v2.4.0) (2026-12-22)
 
 
