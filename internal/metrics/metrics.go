@@ -34,9 +34,6 @@ const (
 	MetricUserBandwidthKbps       = "tautulli_user_bandwidth_kbps"
 )
 
-// DefaultRefreshInterval is used when a non-positive interval is provided.
-const DefaultRefreshInterval = 30 * time.Second
-
 // Metrics holds all Prometheus metrics
 var (
 	up = prometheus.NewGauge(prometheus.GaugeOpts{
@@ -287,11 +284,8 @@ func sessionLabels(session client.Session) prometheus.Labels {
 // keeps the Prometheus registry continuously up to date: get_activity
 // (RefreshMetrics), then server_status. It blocks until ctx is cancelled, so
 // callers should run it in a goroutine tied to the app lifecycle.
+// interval must be positive (the config guarantees it).
 func StartAutoRefresh(ctx context.Context, c *client.TautulliClient, interval time.Duration) {
-	if interval <= 0 {
-		interval = DefaultRefreshInterval
-	}
-
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 

@@ -45,9 +45,7 @@ type TautulliActivity struct {
 // Session represents a single streaming session
 type Session struct {
 	SessionKey        interface{} `json:"session_key"`
-	SessionID         interface{} `json:"session_id"`
 	User              string      `json:"user"`
-	FriendlyName      string      `json:"friendly_name"`
 	Player            string      `json:"player"`
 	Product           string      `json:"product"`
 	Platform          string      `json:"platform"`
