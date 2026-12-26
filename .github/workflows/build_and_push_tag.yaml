@@ -38,12 +38,13 @@ jobs:
       id-token: write # cosign keyless signing in _docker-image.yaml
     uses: ./.github/workflows/_docker-image.yaml
     with:
-      # X.Y.Z and X.Y; "latest" is added automatically (flavor latest=auto)
-      # for non-pre-release versions only. Pre-releases (vX.Y.Z-dev) only
-      # get their full version tag.
+      # X.Y.Z and X.Y. Pre-releases (vX.Y.Z-dev) only get their full version
+      # tag. "latest" never moves here: the tag may be a patch of an older
+      # version. Move it by hand when needed (see AGENTS.md, Release Process).
       tags: |
         type=semver,pattern={{version}}
         type=semver,pattern={{major}}.{{minor}}
+      latest: "false"
       version: ${{ github.ref_name }}
 
   release:
