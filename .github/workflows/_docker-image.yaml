@@ -23,6 +23,11 @@ on:
         description: Version injected in the binary (main.Version, shown on /health)
         required: true
         type: string
+      latest:
+        description: Also push the "latest" tag (docker/metadata-action flavor, auto/true/false)
+        required: false
+        default: auto
+        type: string
     outputs:
       image:
         description: Image name, without tag (ghcr.io/<owner>/<repo>, lowercase)
@@ -79,6 +84,8 @@ jobs:
         with:
           images: ${{ steps.image.outputs.name }}
           tags: ${{ inputs.tags }}
+          flavor: |
+            latest=${{ inputs.latest }}
           labels: |
             org.opencontainers.image.version=${{ steps.version.outputs.value }}
 
